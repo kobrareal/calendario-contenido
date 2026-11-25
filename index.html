@@ -7714,7 +7714,7 @@
         // En el reel, la portada se ve mientras carga, como en el feed.
         if(kind === 'reel' && item.portada && item.portada.url) el.poster = item.portada.url;
       }else el.alt = 'Archivo ' + (actual + 1);
-      el.addEventListener('error', ()=>{ cont.innerHTML = '<div class="vp-borrado">Este archivo ya no está: se borra del almacenamiento después de publicarse.</div>'; });
+      el.addEventListener('error', ()=>{ cont.innerHTML = '<div class="vp-borrado">Este archivo ya no está: se borra del almacenamiento a los 3 días de publicarse.</div>'; });
       cont.appendChild(el);
       const varios = media.length > 1;
       q('.vp-flecha.izq').hidden = !varios || actual === 0;
@@ -8150,7 +8150,7 @@
         const celda = document.createElement('div');
         celda.className = 'pub-celda';
         const vista = document.createElement(m.tipo === 'video' ? 'video' : 'img');
-        // Después de publicarse, el archivo se borra del almacenamiento (ver api/publicar.js):
+        // A los 3 días de publicarse, el archivo se borra del almacenamiento (ver api/publicar.js):
         // se muestra eso en vez de un ícono de imagen rota.
         vista.addEventListener('error', ()=>{
           // El primero muestra la miniatura del calendario, que no se borra nunca.
@@ -8163,7 +8163,7 @@
             return;
           }
           celda.classList.add('borrado');
-          celda.title = 'El archivo se borró del almacenamiento después de publicarse';
+          celda.title = 'El archivo se borró del almacenamiento a los 3 días de publicarse';
         });
         vista.src = m.url;
         if(m.tipo === 'video'){ vista.muted = true; vista.preload = 'metadata'; }

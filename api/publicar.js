@@ -58,6 +58,9 @@ const PAUSA_LIMITE_MS = 2 * 60 * 60 * 1000;
 // La portada de un posteo publicado se guarda una semana más como referencia; los archivos
 // originales (videos, fotos en calidad completa) se borran apenas sale.
 const GUARDAR_PORTADA_MS = 7 * 24 * 3600 * 1000;
+// Los archivos del posteo (videos y fotos) quedan 3 días después de publicado, por si hay que
+// volver a revisar algo; recién ahí se borran del almacenamiento.
+const GUARDAR_ARCHIVOS_MS = 3 * 24 * 3600 * 1000;
 
 const diaLocal = (ms) => new Date(ms + DESFASE_MS).toISOString().slice(0, 10);
 function momento(dia, hora) {
@@ -244,18 +247,28 @@ module.exports = async (req, res) => {
     const registro = await leerJson(claveRegistro(marca), {});
     const guardar = () => guardarJson(claveRegistro(marca), registro);
 
-    // Portadas que ya cumplieron la semana de guardado: se borran ahora.
-    let limpias = 0;
+    // Lo guardado después de publicar que ya cumplió su plazo se borra ahora: los archivos del
+    // posteo a los 3 días, la portada a la semana.
+    let limpias = 0, archivosLimpios = 0;
     for (const [id, reg] of Object.entries(registro)) {
-      if (!reg || !reg.portadaGuardada || !reg.portadaGuardada.length) continue;
+      if (!reg) continue;
       const desde = Date.parse(reg.at || '') || 0;
-      if (Date.now() - desde < GUARDAR_PORTADA_MS) continue;
-      const borradas = await borrarArchivos(reg.portadaGuardada);
-      if (borradas.error) { anotar(marca, id, 'no se pudo borrar la portada guardada: ' + borradas.error); continue; }
-      delete reg.portadaGuardada;
-      limpias++;
+      if (reg.archivosGuardados && reg.archivosGuardados.length && Date.now() - desde >= GUARDAR_ARCHIVOS_MS) {
+        const borrados = await borrarArchivos(reg.archivosGuardados);
+        if (borrados.error) anotar(marca, id, 'no se pudieron borrar los archivos guardados: ' + borrados.error);
+        else { delete reg.archivosGuardados; archivosLimpios++; }
+      }
+      if (reg.portadaGuardada && reg.portadaGuardada.length && Date.now() - desde >= GUARDAR_PORTADA_MS) {
+        const borradas = await borrarArchivos(reg.portadaGuardada);
+        if (borradas.error) anotar(marca, id, 'no se pudo borrar la portada guardada: ' + borradas.error);
+        else { delete reg.portadaGuardada; limpias++; }
+      }
     }
-    if (limpias) { await guardar().catch(() => {}); anotar(marca, '-', limpias + ' portada(s) borrada(s) tras una semana'); }
+    if (limpias || archivosLimpios) {
+      await guardar().catch(() => {});
+      if (archivosLimpios) anotar(marca, '-', archivosLimpios + ' posteo(s) con archivos borrados tras 3 días');
+      if (limpias) anotar(marca, '-', limpias + ' portada(s) borrada(s) tras una semana');
+    }
 
     if (!candidatos.length) continue;
 
@@ -339,15 +352,15 @@ module.exports = async (req, res) => {
           catch (e) { /* las stories no siempre lo traen; el posteo salió igual */ }
         }
         const portadaGuardada = [].concat(c.item.portada || []).filter(p => p && p.url);
+        const archivosGuardados = [].concat(c.item.media || []).filter(x => x && x.url);
         registro[c.id] = { estado: 'publicado', mediaId, permalink, at: new Date().toISOString() };
+        // Instagram ya tiene su copia, pero los archivos no se borran enseguida: quedan 3 días
+        // (GUARDAR_ARCHIVOS_MS) por si hay que revisar algo, y la portada una semana
+        // (GUARDAR_PORTADA_MS). Los borra este mismo proceso cuando se cumple el plazo.
+        if (archivosGuardados.length) registro[c.id].archivosGuardados = archivosGuardados;
         if (portadaGuardada.length) registro[c.id].portadaGuardada = portadaGuardada;
         await guardar();
         anotar(marca, c.id, 'publicado');
-        // Instagram ya tiene su copia: los archivos originales se borran para no llenar el
-        // almacenamiento. La portada queda una semana como referencia (ver GUARDAR_PORTADA_MS).
-        // Si falla no pasa nada grave; el posteo salió igual.
-        const borrados = await borrarArchivos([].concat(c.item.media || []));
-        if (borrados.error) anotar(marca, c.id, 'no se pudieron borrar los archivos: ' + borrados.error);
       } catch (e) {
         if (esLimiteDeInstagram(e)) {
           const reg = registro[c.id];
