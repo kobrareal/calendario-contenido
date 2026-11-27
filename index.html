@@ -4131,11 +4131,40 @@
     }
   }
 
+  // El cache del navegador es solo un respaldo de la base, y el navegador le da a cada sitio
+  // unos 5 MB. Si se llena, se liberan los días más viejos; si igual no entra, ese dato no se
+  // guarda en el navegador (la base sigue teniéndolo). Antes un cache lleno cortaba el
+  // guardado entero, porque el error saltaba antes de llegar a la base.
+  function cacheLocal(clave, valor){
+    const k = 'cc-cache:' + clave;
+    for(let ronda = 0; ronda < 30; ronda++){
+      try{ localStorage.setItem(k, valor); return true; }
+      catch(e){ if(!liberarCacheViejo(k)) break; }
+    }
+    // Una versión anterior no puede quedar haciéndose pasar por la actual: "Subir todo lo
+    // local a la base" la mandaría por encima de la buena.
+    try{ localStorage.removeItem(k); }catch(e){ /* sin acceso al almacenamiento */ }
+    return false;
+  }
+  // Borra del cache los 6 días más viejos (nunca la clave que se está por guardar ni lo que
+  // no es un día: ángulos, ideas, marcas). Devuelve false si ya no queda nada para liberar.
+  function liberarCacheViejo(protegida){
+    let dias;
+    try{
+      dias = Object.keys(localStorage)
+        .filter(k => k !== protegida && k.startsWith('cc-cache:') && /\d{4}-\d{2}-\d{2}$/.test(k))
+        .sort((a, b) => a.slice(-10).localeCompare(b.slice(-10)));
+    }catch(e){ return false; }
+    if(!dias.length) return false;
+    dias.slice(0, 6).forEach(k => { try{ localStorage.removeItem(k); }catch(e){} });
+    return true;
+  }
+
   async function storageGet(key){
     const fullKey = clientKey(key);
     const previo = tomarDePrecarga(fullKey);
     if(previo !== undefined){
-      if(previo !== null){ localStorage.setItem('cc-cache:'+fullKey, previo); return previo; }
+      if(previo !== null){ cacheLocal(fullKey, previo); return previo; }
       // La precarga trajo la respuesta y esa clave no existe en la base. No hay nada que
       // reintentar; si hay algo en el cache local es de antes y sirve igual.
       return localStorage.getItem('cc-cache:'+fullKey);
@@ -4143,7 +4172,7 @@
     try{
       const val = await Data.get(fullKey);
       if(val !== null && val !== undefined){
-        localStorage.setItem('cc-cache:'+fullKey, val);
+        cacheLocal(fullKey, val);
         return val;
       }
     }catch(e){ /* fall through to local cache */ }
@@ -4173,7 +4202,7 @@
       const fullKey = fullKeys[i];
       const val = Object.prototype.hasOwnProperty.call(yaTengo, fullKey) ? yaTengo[fullKey] : found[fullKey];
       if(val !== null && val !== undefined){
-        localStorage.setItem('cc-cache:'+fullKey, val);
+        cacheLocal(fullKey, val);
         return val;
       }
       return localStorage.getItem('cc-cache:'+fullKey);
@@ -4182,7 +4211,7 @@
   // Writes: always cache locally immediately, then push to the database (throws on failure so callers can retry).
   async function storageSet(key, value){
     const fullKey = clientKey(key);
-    localStorage.setItem('cc-cache:'+fullKey, value);
+    cacheLocal(fullKey, value);
     await Data.set(fullKey, value);
   }
   // Non-namespaced versions, used only for the shared clients registry (admin panel),
@@ -4191,14 +4220,14 @@
     try{
       const val = await Data.get(key);
       if(val !== null && val !== undefined){
-        localStorage.setItem('cc-cache:'+key, val);
+        cacheLocal(key, val);
         return val;
       }
     }catch(e){ /* fall through to local cache */ }
     return localStorage.getItem('cc-cache:'+key);
   }
   async function rawStorageSet(key, value){
-    localStorage.setItem('cc-cache:'+key, value);
+    cacheLocal(key, value);
     await Data.set(key, value);
   }
   // Saves one day's data immediately (sequential/awaited), used for bulk operations
@@ -5274,14 +5303,16 @@
   // portada del reel o el primer cuadro del video. Sin ninguna, queda el tooltip de texto.
   // Solo con mouse: en pantallas táctiles no hay "pasar por encima".
   let chipPrevia = null;
+  // Nunca un video: pasar el mouse por el calendario no tiene que descargar archivos pesados.
   function imagenDelPosteo(it){
     if(it.thumb) return { tipo:'imagen', url: it.thumb };
     const media = Array.isArray(it.media) ? it.media : [];
+    if(it.portada && it.portada.mini) return { tipo:'imagen', url: it.portada.mini };
+    const conMini = media.find(m => m && m.mini);
+    if(conMini) return { tipo:'imagen', url: conMini.mini };
     const img = media.find(m => m.tipo === 'imagen' && m.url);
     if(img) return { tipo:'imagen', url: img.url };
     if(it.portada && it.portada.url) return { tipo:'imagen', url: it.portada.url };
-    const vid = media.find(m => m.tipo === 'video' && m.url);
-    if(vid) return { tipo:'video', url: vid.url };
     return null;
   }
   function previaAlPasar(el, it, rotulo){
@@ -7506,6 +7537,14 @@
     }else{
       throw new Error('Formato no admitido. Usá una imagen, o un video MP4 o MOV.');
     }
+    // La miniatura se arma mientras sube; si falla, el archivo sube igual sin ella.
+    const miniPendiente = (tipo === 'video' ? cuadroDeVideo(file) : Promise.resolve(blob))
+      .then(miniaturaChica).catch(()=> '');
+    const conMini = async (entrada)=>{
+      const mini = await miniPendiente;
+      if(mini) entrada.mini = mini;
+      return entrada;
+    };
     const firmar = async (almacen)=>{
       const res = await fetch('/api/medios', {
         method:'POST',
@@ -7535,7 +7574,7 @@
           multipart: blob.size > 20 * 1024 * 1024,
           onUploadProgress: e => { if(alProgreso) alProgreso(e.percentage / 100); }
         });
-        return { url: subido.url, ruta: json.ruta, tipo, ancho: medidas.ancho || 0, alto: medidas.alto || 0, recortada: !!medidas.recortada };
+        return conMini({ url: subido.url, ruta: json.ruta, tipo, ancho: medidas.ancho || 0, alto: medidas.alto || 0, recortada: !!medidas.recortada });
       }catch(e){
         if(!esBlobBloqueado(e)) throw e;
         blobBloqueado = true;
@@ -7556,7 +7595,7 @@
       xhr.send(blob);
     });
 
-    return { url: json.url, ruta: json.ruta, tipo, ancho: medidas.ancho || 0, alto: medidas.alto || 0, recortada: !!medidas.recortada };
+    return conMini({ url: json.url, ruta: json.ruta, tipo, ancho: medidas.ancho || 0, alto: medidas.alto || 0, recortada: !!medidas.recortada });
   }
 
   // ---------- conexión con Instagram ----------
@@ -7882,6 +7921,8 @@
         etiqueta.title = 'La miniatura con la que el reel aparece en el feed. Sin portada, Instagram usa el primer cuadro del video.';
         portadaVista = document.createElement('img');
         portadaVista.className = 'pub-portada'; portadaVista.alt = 'Portada del reel';
+        // Con la tarjeta plegada no se ve: que no se descargue hasta que se abra.
+        portadaVista.loading = 'lazy'; portadaVista.decoding = 'async';
         portadaBtn = document.createElement('button');
         portadaBtn.type = 'button'; portadaBtn.className = 'btn small';
         portadaBtn.innerHTML = '<i class="fa-regular fa-image"></i>Subir portada';
@@ -7901,6 +7942,7 @@
             const subido = await subirMedio(archivo, p => { portadaBtn.textContent = Math.round(p*100) + '%'; });
             pushUndo(key);
             item.portada = { url: subido.url, ruta: subido.ruta };
+            if(subido.mini) item.portada.mini = subido.mini;
             // Es la misma miniatura que se ve en la vista previa del feed del calendario.
             try{
               item.thumb = await compressImageFile(archivo);
@@ -8151,12 +8193,14 @@
       if(portadaFila){
         const hay = !!(item.portada && item.portada.url);
         portadaVista.style.display = hay ? '' : 'none';
-        if(hay && portadaVista.getAttribute('src') !== item.portada.url){
+        // Se muestra a 34 px: con la miniatura alcanza y no se descarga la portada entera.
+        const fuentePortada = hay ? (item.portada.mini || item.portada.url) : '';
+        if(hay && portadaVista.getAttribute('src') !== fuentePortada){
           portadaVista.onerror = ()=>{
             if(item.thumb && portadaVista.getAttribute('src') !== item.thumb){ portadaVista.src = item.thumb; return; }
             portadaVista.style.display = 'none';
           };
-          portadaVista.src = item.portada.url;
+          portadaVista.src = fuentePortada;
         }
         portadaBtn.style.display = cerrado ? 'none' : '';
         portadaBtn.innerHTML = hay ? '<i class="fa-regular fa-image"></i>Cambiar' : '<i class="fa-regular fa-image"></i>Subir portada';
@@ -8197,7 +8241,16 @@
       media.forEach((m, i)=>{
         const celda = document.createElement('div');
         celda.className = 'pub-celda';
-        const vista = document.createElement(m.tipo === 'video' ? 'video' : 'img');
+        // Nunca el archivo completo si hay miniatura: abrir un día no tiene que descargar las
+        // fotos y videos enteros (gasta la transferencia del almacenamiento). El archivo real se
+        // carga solo al tocar la celda, en la vista previa.
+        // Los subidos antes de que existiera la miniatura: las imágenes se cargan recién cuando
+        // se ven ("lazy") y los videos muestran la miniatura del posteo o quedan en negro con
+        // el ▶, sin descargar nada.
+        const vista = document.createElement('img');
+        vista.loading = 'lazy'; vista.decoding = 'async';
+        vista.alt = (m.tipo === 'video' ? 'Video ' : 'Archivo ') + (i + 1);
+        const fuente = m.mini || (m.tipo === 'imagen' ? m.url : (i === 0 && item.thumb) || '');
         // A los 3 días de publicarse, el archivo se borra del almacenamiento (ver api/publicar.js):
         // se muestra eso en vez de un ícono de imagen rota.
         vista.addEventListener('error', ()=>{
@@ -8213,9 +8266,8 @@
           celda.classList.add('borrado');
           celda.title = 'El archivo se borró del almacenamiento a los 3 días de publicarse';
         });
-        vista.src = m.url;
-        if(m.tipo === 'video'){ vista.muted = true; vista.preload = 'metadata'; }
-        else vista.alt = 'Archivo ' + (i + 1);
+        if(fuente) vista.src = fuente;
+        else vista.style.visibility = 'hidden';
         celda.appendChild(vista);
         if(m.tipo === 'video'){
           const marca = document.createElement('span');
@@ -8962,6 +9014,30 @@
         canvas.toBlob(b => b ? fin(null, new File([b], 'cuadro.jpg', { type:'image/jpeg' })) : fin(new Error('Sin cuadro')), 'image/jpeg', 0.85);
       };
       video.src = url;
+    });
+  }
+
+  // Miniatura chiquita (96 px del lado corto, unos 5 KB) para las celdas de archivos de cada
+  // posteo, que miden 76 px. Va dentro del propio posteo, así abrir un día no descarga las
+  // fotos y videos completos del almacenamiento (cada descarga gasta la transferencia del plan).
+  function miniaturaChica(file){
+    return new Promise((resolve, reject)=>{
+      const url = URL.createObjectURL(file);
+      const img = new Image();
+      img.onerror = ()=>{ URL.revokeObjectURL(url); reject(new Error('No se pudo leer la imagen')); };
+      img.onload = ()=>{
+        URL.revokeObjectURL(url);
+        const lado = 96, escala = Math.min(1, lado / Math.min(img.width, img.height));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round(img.width * escala));
+        canvas.height = Math.max(1, Math.round(img.height * escala));
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#fff';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        resolve(canvas.toDataURL('image/jpeg', 0.62));
+      };
+      img.src = url;
     });
   }
 

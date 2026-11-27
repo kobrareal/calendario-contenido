@@ -351,9 +351,12 @@ module.exports = async (req, res) => {
           try { permalink = (await graph(`/${publicado.id}`, { params: { fields: 'permalink' }, token: conexion.token })).permalink || ''; }
           catch (e) { /* las stories no siempre lo traen; el posteo salió igual */ }
         }
-        const portadaGuardada = [].concat(c.item.portada || []).filter(p => p && p.url);
+        // Solo el link y la ruta: es lo que hace falta para borrarlos, y la miniatura que lleva
+        // cada archivo engordaría el registro de todas las publicaciones.
+        const paraBorrar = (x) => ({ url: x.url, ruta: x.ruta });
+        const portadaGuardada = [].concat(c.item.portada || []).filter(p => p && p.url).map(paraBorrar);
         // Los agregados por link (externo) no son nuestros: no se borran nunca.
-        const archivosGuardados = [].concat(c.item.media || []).filter(x => x && x.url && !x.externo);
+        const archivosGuardados = [].concat(c.item.media || []).filter(x => x && x.url && !x.externo).map(paraBorrar);
         registro[c.id] = { estado: 'publicado', mediaId, permalink, at: new Date().toISOString() };
         // Instagram ya tiene su copia, pero los archivos no se borran enseguida: quedan 3 días
         // (GUARDAR_ARCHIVOS_MS) por si hay que revisar algo, y la portada una semana
