@@ -7490,6 +7490,11 @@
   const fueraDelFeed = (m)=> m && m.tipo === 'imagen' && m.ancho && m.alto &&
     (m.ancho / m.alto < FEED_PROP_MIN - 0.01 || m.ancho / m.alto > FEED_PROP_MAX + 0.01);
 
+  // Si Vercel Blob rechaza una subida porque el almacén quedó suspendido (límite del plan
+  // gratis), el resto de la visita sube directo al respaldo (Supabase) sin volver a probar.
+  let blobBloqueado = false;
+  const esBlobBloqueado = (e)=> /suspended|blocked|limit/i.test((e && e.message) || '');
+
   // Sube un archivo y devuelve la entrada para item.media. alProgreso recibe 0..1.
   async function subirMedio(file, alProgreso, recortarAlFeed){
     let blob, tipoMime, medidas, tipo;
@@ -7501,31 +7506,41 @@
     }else{
       throw new Error('Formato no admitido. Usá una imagen, o un video MP4 o MOV.');
     }
-    const res = await fetch('/api/medios', {
-      method:'POST',
-      headers:{'Content-Type':'application/json'},
-      body: JSON.stringify({ token: TOKEN, accion:'firmar', tipo: tipoMime, tamano: blob.size, cliente: CLIENT_ID }),
-      cache:'no-store'
-    });
-    let json = null;
-    try{ json = await res.json(); }catch(e){ /* sin JSON: se reporta abajo */ }
-    if(!res.ok || !json) throw new Error((json && json.error) || ('No se pudo preparar la subida (' + res.status + ')'));
+    const firmar = async (almacen)=>{
+      const res = await fetch('/api/medios', {
+        method:'POST',
+        headers:{'Content-Type':'application/json'},
+        body: JSON.stringify({ token: TOKEN, accion:'firmar', tipo: tipoMime, tamano: blob.size, cliente: CLIENT_ID, almacen }),
+        cache:'no-store'
+      });
+      let j = null;
+      try{ j = await res.json(); }catch(e){ /* sin JSON: se reporta abajo */ }
+      if(!res.ok || !j) throw new Error((j && j.error) || ('No se pudo preparar la subida (' + res.status + ')'));
+      return j;
+    };
+    let json = await firmar(blobBloqueado ? 'supabase' : undefined);
 
     // Vercel Blob: la subida la hace su propia librería, que pide el permiso a /api/medios
     // para la ruta que se acaba de reservar. Se carga recién acá —pesa 100 KB— porque la
     // mayoría de las visitas al calendario no suben nada.
     if(json.modo === 'blob'){
-      const { upload } = await import('/vendor/vercel-blob-client.js');
-      const subido = await upload(json.ruta, blob, {
-        access: 'public',
-        handleUploadUrl: '/api/medios',
-        clientPayload: JSON.stringify({ token: TOKEN, cliente: CLIENT_ID }),
-        contentType: tipoMime,
-        // En partes a partir de 20 MB: si se corta la conexión se reintenta la parte, no todo.
-        multipart: blob.size > 20 * 1024 * 1024,
-        onUploadProgress: e => { if(alProgreso) alProgreso(e.percentage / 100); }
-      });
-      return { url: subido.url, ruta: json.ruta, tipo, ancho: medidas.ancho || 0, alto: medidas.alto || 0, recortada: !!medidas.recortada };
+      try{
+        const { upload } = await import('/vendor/vercel-blob-client.js');
+        const subido = await upload(json.ruta, blob, {
+          access: 'public',
+          handleUploadUrl: '/api/medios',
+          clientPayload: JSON.stringify({ token: TOKEN, cliente: CLIENT_ID }),
+          contentType: tipoMime,
+          // En partes a partir de 20 MB: si se corta la conexión se reintenta la parte, no todo.
+          multipart: blob.size > 20 * 1024 * 1024,
+          onUploadProgress: e => { if(alProgreso) alProgreso(e.percentage / 100); }
+        });
+        return { url: subido.url, ruta: json.ruta, tipo, ancho: medidas.ancho || 0, alto: medidas.alto || 0, recortada: !!medidas.recortada };
+      }catch(e){
+        if(!esBlobBloqueado(e)) throw e;
+        blobBloqueado = true;
+        json = await firmar('supabase');
+      }
     }
 
     // XMLHttpRequest y no fetch: fetch no informa el avance de una subida, y con un video
@@ -7983,6 +7998,39 @@
     const progreso = document.createElement('span');
     progreso.className = 'pub-progreso';
     filaBotones.appendChild(subirBtn);
+    // Un archivo que ya está publicado en otro lado (por ejemplo el video original en Tutdrive)
+    // se agrega por su link, sin volver a subirlo: no ocupa almacenamiento del calendario y
+    // sirve igual que uno subido, porque Instagram descarga desde ese link.
+    const linkBtn = document.createElement('button');
+    linkBtn.type = 'button'; linkBtn.className = 'btn small';
+    linkBtn.innerHTML = '<i class="fa-solid fa-link"></i>Pegar link';
+    linkBtn.title = 'Agregar un video o una imagen que ya está online (https), sin volver a subirlo';
+    linkBtn.addEventListener('click', ()=>{
+      const url = (prompt('Pegá el link público del video (.mp4 / .mov) o de la imagen (.jpg):') || '').trim();
+      if(!url) return;
+      let limpio;
+      try{ limpio = new URL(url); }catch(e){ showToast('Ese link no es válido'); return; }
+      if(limpio.protocol !== 'https:'){ showToast('El link tiene que empezar con https://'); return; }
+      const ruta = decodeURIComponent(limpio.pathname).toLowerCase();
+      const tipo = /\.(mp4|mov)$/.test(ruta) ? 'video' : /\.(jpe?g)$/.test(ruta) ? 'imagen' : '';
+      if(!tipo){ showToast('El link tiene que terminar en .mp4, .mov o .jpg'); return; }
+      if(!Array.isArray(item.media)) item.media = [];
+      if(item.media.length && !(!esStory && kindFeed(item.kind) === 'carrusel')){
+        if(!confirm('Este posteo ya tiene un archivo. ¿Reemplazarlo por el link?')) return;
+        pushUndo(key);
+        item.media = [];
+      } else {
+        pushUndo(key);
+      }
+      // Sin ruta propia: al publicarse no se intenta borrar de nuestro almacenamiento.
+      item.media.push({ url: limpio.href, tipo, ancho: 0, alto: 0, externo: true });
+      guardar();
+      pintarGaleria();
+      pintarAviso();
+      renderCalendar();
+      showToast('Link agregado');
+    });
+    filaBotones.appendChild(linkBtn);
     // Las imágenes subidas antes del recorte automático pueden estar fuera del rango del
     // feed: este botón las baja, las recorta y las vuelve a subir, en su mismo lugar.
     const recortarBtn = document.createElement('button');

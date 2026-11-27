@@ -352,7 +352,8 @@ module.exports = async (req, res) => {
           catch (e) { /* las stories no siempre lo traen; el posteo salió igual */ }
         }
         const portadaGuardada = [].concat(c.item.portada || []).filter(p => p && p.url);
-        const archivosGuardados = [].concat(c.item.media || []).filter(x => x && x.url);
+        // Los agregados por link (externo) no son nuestros: no se borran nunca.
+        const archivosGuardados = [].concat(c.item.media || []).filter(x => x && x.url && !x.externo);
         registro[c.id] = { estado: 'publicado', mediaId, permalink, at: new Date().toISOString() };
         // Instagram ya tiene su copia, pero los archivos no se borran enseguida: quedan 3 días
         // (GUARDAR_ARCHIVOS_MS) por si hay que revisar algo, y la portada una semana
