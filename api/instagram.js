@@ -101,7 +101,10 @@ module.exports = async (req, res) => {
       // Si ya había un contenedor en Instagram, no se borra: el publicador le pregunta si
       // salió (PUBLISHED) antes de hacer nada. Borrarlo y empezar de cero fue lo que podía
       // publicar dos veces un posteo que se había cortado justo al publicar.
-      if (registro[id].contenedor) {
+      // Salvo que Instagram haya rechazado el archivo: ese contenedor quedó en ERROR y no se
+      // publica nunca, así que se empieza de cero con el archivo que tenga ahora el posteo.
+      const rechazado = /no pudo procesar el archivo|rechazó un archivo/i.test(registro[id].error || '');
+      if (registro[id].contenedor && !rechazado) {
         registro[id] = Object.assign(registro[id], { estado: 'procesando', error: '', desde: Date.now() });
         await guardarJson(claveRegistro(marca), registro);
         return res.status(200).json({ ok: true });

@@ -167,7 +167,7 @@ async function avanzar(reg, cuenta, token) {
   if (reg.hijosListos && !reg.contenedor) {
     for (const h of reg.hijos) {
       const e = await estadoContenedor(h, token);
-      if (e.codigo === 'ERROR' || e.codigo === 'EXPIRED') throw new Error('Instagram rechazó un archivo del carrusel. ' + e.detalle);
+      if (e.codigo === 'ERROR' || e.codigo === 'EXPIRED') throw contenedorMuerto('Instagram rechazó un archivo del carrusel. ' + e.detalle);
       if (e.codigo !== 'FINISHED') return reg;
     }
     const padre = { media_type: 'CAROUSEL', children: reg.hijos.join(','), caption: reg.caption || '' };
@@ -177,9 +177,19 @@ async function avanzar(reg, cuenta, token) {
   const e = await estadoContenedor(reg.contenedor, token);
   // PUBLISHED: ya salió. Pasa cuando una vuelta anterior publicó y se cortó antes de anotarlo.
   if (e.codigo === 'PUBLISHED') return Object.assign(reg, { listo: true, yaPublicado: true });
-  if (e.codigo === 'ERROR' || e.codigo === 'EXPIRED') throw new Error('Instagram no pudo procesar el archivo. ' + e.detalle);
+  if (e.codigo === 'ERROR' || e.codigo === 'EXPIRED') throw contenedorMuerto('Instagram no pudo procesar el archivo. ' + e.detalle);
   if (e.codigo !== 'FINISHED') return reg;
   return Object.assign(reg, { listo: true });
+}
+
+// Un contenedor en ERROR o EXPIRED no se puede publicar nunca: hay que crear otro. Se marca el
+// error para que el registro lo olvide; si no, "Reintentar" volvía a preguntarle por el mismo
+// contenedor muerto aunque ya se hubiera cambiado el archivo (pasó el 30/11 con un video que
+// estaba en Vercel Blob bloqueado y se pasó a otro link).
+function contenedorMuerto(mensaje) {
+  const e = new Error(mensaje);
+  e.contenedorMuerto = true;
+  return e;
 }
 
 module.exports = async (req, res) => {
@@ -398,6 +408,11 @@ module.exports = async (req, res) => {
           ? 'La conexión con Instagram venció o se revocó. Volvé a conectar la cuenta.'
           : e.message;
         registro[c.id] = Object.assign(registro[c.id] || {}, { estado: 'error', error: msg, at: new Date().toISOString() });
+        if (e.contenedorMuerto) {
+          delete registro[c.id].contenedor;
+          delete registro[c.id].hijos;
+          delete registro[c.id].hijosListos;
+        }
         await guardar().catch(() => {});
         anotar(marca, c.id, 'error: ' + msg);
       }
