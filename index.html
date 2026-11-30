@@ -7521,10 +7521,11 @@
   const fueraDelFeed = (m)=> m && m.tipo === 'imagen' && m.ancho && m.alto &&
     (m.ancho / m.alto < FEED_PROP_MIN - 0.01 || m.ancho / m.alto > FEED_PROP_MAX + 0.01);
 
-  // Si Vercel Blob rechaza una subida porque el almacén quedó suspendido (límite del plan
-  // gratis), el resto de la visita sube directo al respaldo (Supabase) sin volver a probar.
+  // Si Vercel Blob rechaza una subida por un límite del plan gratis —almacén suspendido por
+  // transferencia o lleno ("Storage quota exceeded … 1GB maximum")—, el resto de la visita sube
+  // directo al respaldo (Supabase) sin volver a probar.
   let blobBloqueado = false;
-  const esBlobBloqueado = (e)=> /suspended|blocked|limit/i.test((e && e.message) || '');
+  const esBlobBloqueado = (e)=> /suspended|blocked|limit|quota|exceeded|maximum/i.test((e && e.message) || '');
 
   // Sube un archivo y devuelve la entrada para item.media. alProgreso recibe 0..1.
   async function subirMedio(file, alProgreso, recortarAlFeed){
