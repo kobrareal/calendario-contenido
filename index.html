@@ -754,6 +754,23 @@
      flex:1 para que el título se quede con todo el espacio que sobra: es lo que uno viene
      a leer, y tanto el tipo como la hora ocupan un ancho fijo y chico. */
   .tag .tag-txt{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+  /* Choque de horario: dos posteos del feed el mismo día y a la misma hora. Va como contorno
+     y no como fondo porque el fondo del chip es el color del ángulo; y outline (no
+     box-shadow) para no pelearse con la línea de "soltar acá" del arrastre. */
+  .tag.tag-choque{outline:2px solid var(--danger);outline-offset:-2px;}
+  .tag .choque-ico{flex:none;font-size:10px;line-height:1;}
+  .sem-item.sem-choque{border-color:var(--danger);box-shadow:0 0 0 1px var(--danger);}
+  .sem-choque-txt{font-size:10.5px;font-weight:700;color:var(--danger);}
+  .aviso-choque{
+    margin:0 0 8px;padding:7px 10px;border-radius:8px;font-size:12px;line-height:1.4;
+    color:var(--text);background:rgba(242,97,122,.12);border:1px solid rgba(242,97,122,.5);
+  }
+  .aviso-choque strong{color:var(--danger);}
+  .nota-choques{
+    margin-left:10px;padding:3px 9px;border-radius:999px;cursor:pointer;
+    font:600 12px 'IBM Plex Mono',monospace;color:#fff;background:var(--danger);border:0;
+  }
+  .nota-choques:hover{filter:brightness(1.1);}
   /* Dos cosas parecidas que NO son lo mismo:
      - .tag.sin-contenido es el marcador R/S de un día al que todavía no se le cargó nada.
        Va sin fondo y con borde punteado, justamente para que se lea como un hueco.
@@ -2128,8 +2145,6 @@
     font-size:11px;padding:4px 9px;border-radius:999px;
     background:var(--surface-2);border:1px solid var(--border);
   }
-  /* Puntito de estado dentro de cada etiqueta de la grilla del mes. */
-  .tag .estado-dot{box-shadow:0 0 0 1px rgba(0,0,0,.35);}
   .aprob-box{
     background:rgba(79,142,247,.08);border:1px dashed rgba(79,142,247,.4);border-radius:10px;
     padding:10px;margin-top:12px;
@@ -2186,6 +2201,9 @@
     transition:opacity .2s var(--ease-out), transform .2s var(--ease-out); z-index:80;
   }
   .toast.show{opacity:1;transform:translateX(-50%) translateY(0);}
+  /* Aviso de algo que hay que corregir (un choque de horario): más tiempo en pantalla y en
+     rojo, para que no se confunda con el "Guardado" de todos los días. */
+  .toast.aviso{background:#3a1820;border-color:var(--danger);color:#ffe3e8;max-width:min(92vw,560px);}
 
   .loading-bar{
     position:fixed;top:0;left:0;right:0;height:3px;background:rgba(255,255,255,.1);z-index:999;
@@ -4002,12 +4020,14 @@
     else { txt.textContent = 'al día'; }
   }
 
-  function showToast(msg){
+  function showToast(msg, opciones){
     const t = $('toast');
+    const aviso = !!(opciones && opciones.aviso);
     t.textContent = msg;
+    t.classList.toggle('aviso', aviso);
     t.classList.add('show');
     clearTimeout(t._timer);
-    t._timer = setTimeout(()=>t.classList.remove('show'), 2200);
+    t._timer = setTimeout(()=>t.classList.remove('show'), aviso ? 6500 : 2200);
   }
 
   // ---------- datos (a través del servidor) ----------
@@ -4615,9 +4635,28 @@
   function updateUnassignedNote(){
     const {daysInMonth, assigned} = computeMonthStats();
     const un = daysInMonth - assigned;
-    $('unassignedNote').innerHTML = un > 0
+    let html = un > 0
       ? `<strong>${un}</strong> día${un===1?'':'s'} sin Feed asignado este mes`
       : 'Todo el mes tiene Feed asignado 🎉';
+    // Los choques de horario van acá, a la vista apenas se abre el mes: son lo que hay que
+    // corregir antes de que salgan, y los chips rojos solos se pierden en una grilla llena.
+    const choques = choquesDelMes();
+    if(choques.length){
+      const detalle = choques.map(c =>
+        `${fechaCorta(c.key)} ${c.hora}: ` + c.items.map(nombreDePosteo).join(' + ')).join('\n');
+      html += ` <button type="button" class="nota-choques" title="${escapeHtml('Mismo día y horario:\n' + detalle + '\n\nClick para ir a cada uno')}">` +
+        `⚠ ${choques.length} choque${choques.length === 1 ? '' : 's'} de horario</button>`;
+    }
+    // Lo programado con un archivo que no abre no va a salir: va acá por lo mismo.
+    const caidos = caidosDelMes();
+    if(caidos.length){
+      const detalle = caidos.map(c =>
+        `${fechaCorta(c.key)} ${c.item.time || ''}: ${nombreDePosteo(c.item)} (${linksCaidos(c.item).join(', ')})`).join('\n');
+      html += ` <button type="button" class="nota-choques nota-caidos" title="${escapeHtml('No abre el archivo de:\n' + detalle + '\n\nInstagram no lo va a poder bajar. Volvé a subirlo.\nClick para ir a cada uno')}">` +
+        `⚠ ${caidos.length} posteo${caidos.length === 1 ? '' : 's'} con archivos que no abren</button>`;
+    }
+    $('unassignedNote').innerHTML = html;
+    revisarLinksProgramados();
   }
 
   // Se llama en cada repintado, pero la lista de ángulos casi nunca cambia. Se compara
@@ -4915,6 +4954,15 @@
         arriba.appendChild(oculto);
       }
       fila.appendChild(arriba);
+
+      const choques = listName === 'feed' ? chocaCon(key, it) : [];
+      if(choques.length){
+        fila.classList.add('sem-choque');
+        const aviso = document.createElement('div');
+        aviso.className = 'sem-choque-txt';
+        aviso.textContent = '⚠ ' + fraseChoque(it, choques);
+        fila.appendChild(aviso);
+      }
 
       // Un chip por ángulo: en la vista semanal cada posteo ocupa varios renglones, así que
       // hay lugar para mostrarlos todos sin abreviar.
@@ -5215,6 +5263,137 @@
     });
   }
 
+  // ---------- choques de horario ----------
+  // Dos posteos del feed el mismo día y a la misma hora salen juntos en Instagram y uno
+  // tapa al otro. Pasa sobre todo al arrastrar posteos entre días: la hora viaja con el
+  // posteo y el día de destino ya tenía algo a esa hora. Se avisa en el chip, en la tarjeta,
+  // arriba del mes y al momento de mover; no se corrige solo, porque cuál se corre es una
+  // decisión de quien arma el mes.
+  // Solo el feed (las stories no compiten por el mismo lugar) y solo de hoy en adelante:
+  // un choque de un día que ya pasó no tiene arreglo y llenaría el mes de rojo.
+  function claveDeHoy(){
+    const h = new Date();
+    return dateKey(h.getFullYear(), h.getMonth(), h.getDate());
+  }
+  function chocaCon(key, item, entrada){
+    if(!item || !item.time || !key || key < claveDeHoy()) return [];
+    const feed = ((entrada || monthData[key] || {}).feed) || [];
+    return feed.filter(o => o && o.id !== item.id && o.time === item.time);
+  }
+  function nombreDePosteo(it){
+    const t = (it.title || it.text || it.context || '').trim().split('\n')[0];
+    return t ? (t.length > 40 ? t.slice(0, 40) + '…' : t) : etiquetaKind(it.kind).toLowerCase() + ' sin título';
+  }
+  function fechaCorta(key){
+    const [, m, d] = key.split('-');
+    return `${parseInt(d, 10)}/${parseInt(m, 10)}`;
+  }
+  // Frase del aviso: "choca a las 21:00 con «X»" (y con «Y», si son tres).
+  function fraseChoque(item, otros){
+    return `choca a las ${item.time} con ` + otros.map(o => `«${nombreDePosteo(o)}»`).join(' y ');
+  }
+  // Para el aviso al mover, duplicar o cambiar la hora: un toast rojo que dura más.
+  function avisarSiChoca(key, item, prefijo, entrada){
+    const otros = chocaCon(key, item, entrada);
+    if(!otros.length) return false;
+    showToast(`${prefijo ? prefijo + ' · ' : ''}⚠ El ${fechaCorta(key)} ${fraseChoque(item, otros)}. Cambiá el horario de uno.`, { aviso:true });
+    return true;
+  }
+  // Todos los choques del mes cargado, de hoy en adelante, agrupados por día y hora.
+  function choquesDelMes(){
+    const res = [];
+    Object.keys(monthData).sort().forEach(key => {
+      if(key < claveDeHoy()) return;
+      const porHora = {};
+      ((monthData[key] || {}).feed || []).forEach(it => {
+        if(it && it.time) (porHora[it.time] = porHora[it.time] || []).push(it);
+      });
+      Object.keys(porHora).sort().forEach(hora => {
+        if(porHora[hora].length > 1) res.push({ key, hora, items: porHora[hora] });
+      });
+    });
+    return res;
+  }
+  // Cada click en la pastilla de choques abre el siguiente, así se recorren todos.
+  let choqueSiguiente = 0;
+  $('unassignedNote').addEventListener('click', (e)=>{
+    if(e.target.closest('.nota-caidos')){
+      const lista = caidosDelMes();
+      if(!lista.length) return;
+      const c = lista[caidoSiguiente % lista.length];
+      caidoSiguiente++;
+      abrirPosteo(c.key, c.item.id);
+      return;
+    }
+    if(!e.target.closest('.nota-choques')) return;
+    const lista = choquesDelMes();
+    if(!lista.length) return;
+    const c = lista[choqueSiguiente % lista.length];
+    choqueSiguiente++;
+    abrirPosteo(c.key, c.items[1].id);
+  });
+
+  // ---------- archivos que no abren ----------
+  // Instagram no recibe archivos: baja cada uno (y la portada de un reel) desde su link. Si
+  // un link no abre —el 9/12/2026 un reel quedó en el Vercel Blob suspendido, que responde
+  // 403—, el posteo falla a la hora de salir y nadie se entera hasta después. Así que se
+  // revisan los links de lo programado de hoy en adelante, sin descargar nada (HEAD), y se
+  // avisa en la tarjeta y arriba del mes mientras todavía hay tiempo de volver a subirlo.
+  // El resultado se guarda 10 minutos por link; un link que no se pudo consultar (estado 0:
+  // red, o un sitio que no deja preguntarle desde otra página) no se marca como caído.
+  let caidoSiguiente = 0;
+  function cacheLinks(){ return cacheLinks.m || (cacheLinks.m = new Map()); } // url -> {estado, at}
+  function linksDeItem(item){
+    const media = Array.isArray(item.media) ? item.media : [];
+    const lista = media.map((m, i)=>({
+      url: m && m.url,
+      que: media.length > 1 ? `el archivo ${i + 1} del carrusel` : (m && m.tipo === 'video' ? 'el video' : 'la imagen')
+    }));
+    if(item.portada && item.portada.url) lista.push({ url: item.portada.url, que: 'la portada' });
+    return lista.filter(l => /^https?:\/\//i.test(l.url || ''));
+  }
+  // Lo que no abre de un posteo según la última revisión, por ejemplo ['el video', 'la portada'].
+  function linksCaidos(item){
+    if(!item) return [];
+    return linksDeItem(item)
+      .filter(l => { const c = cacheLinks().get(l.url); return !!c && c.estado >= 400; })
+      .map(l => l.que);
+  }
+  function programadosDesdeHoy(){
+    const res = [], hoy = claveDeHoy();
+    Object.keys(monthData).sort().forEach(key => {
+      if(key < hoy) return;
+      ['feed', 'stories'].forEach(lista => ((monthData[key] || {})[lista] || []).forEach(it => {
+        if(it && it.programar) res.push({ key, item: it });
+      }));
+    });
+    return res;
+  }
+  function caidosDelMes(){ return programadosDesdeHoy().filter(c => linksCaidos(c.item).length); }
+  async function revisarLinksProgramados(){
+    if(cacheLinks.revisando) return;
+    const ahora = Date.now(), pendientes = new Set();
+    programadosDesdeHoy().forEach(c => linksDeItem(c.item).forEach(l => {
+      const hecho = cacheLinks().get(l.url);
+      if(!hecho || ahora - hecho.at > 10 * 60 * 1000) pendientes.add(l.url);
+    }));
+    if(!pendientes.size) return;
+    cacheLinks.revisando = true;
+    try{
+      // De a 6: un mes lleno son decenas de links y no hace falta abrirlos todos juntos.
+      const urls = [...pendientes];
+      for(let i = 0; i < urls.length; i += 6){
+        await Promise.all(urls.slice(i, i + 6).map(async u => {
+          cacheLinks().set(u, { estado: await estadoDeLink(u), at: Date.now() });
+        }));
+      }
+    }finally{ cacheLinks.revisando = false; }
+    // Con los resultados: la pastilla de arriba, los chips del mes y las tarjetas abiertas.
+    // El repintado vuelve a llamar acá, pero ya no queda nada pendiente y termina enseguida.
+    renderCalendarPronto();
+    refrescosIG.forEach(f => { try{ f(); }catch(e){ /* una tarjeta vieja no frena al resto */ } });
+  }
+
   function appendItemTags(container, items, emptyLabel, key, listName){
     if(!items || items.length === 0){
       // emptyLabel === null: quien llama pidió no dibujar el marcador vacío. Se usa
@@ -5241,11 +5420,10 @@
       // Separador " · " y no " - " para unificar con el resto de la app.
       const titleText = it.title ? `${it.title} · ` : '';
 
-      // Puntito de estado y marca de aprobación: solo aparecen cuando hay algo que decir,
-      // así un mes recién armado no se llena de adornos grises.
+      // El estado (programado, publicado…) ya no lleva puntito en el chip: le robaba ancho
+      // al título (pedido del 11/12/2026). Se lee en el tooltip, y lo de Instagram en su
+      // marca. La marca de aprobación solo aparece cuando hay algo que decir.
       const est = ESTADOS[it.status];
-      const puntoEstado = (est && it.status !== 'pendiente')
-        ? `<span class="estado-dot" style="background:${est.color}"></span>` : '';
       const marcaAprob = it.approval === 'aprobado' ? ' ✅' : (it.approval === 'cambios' ? ' ✏️' : '');
 
       // El detalle completo vive en el tooltip, no en el chip. En una celda de calendario
@@ -5267,17 +5445,28 @@
       // En el chip queda solo la letra del tipo y el título. El horario ya no se dibuja:
       // los posteos vienen ordenados cronológicamente, así que la secuencia se ve sola, y
       // ese ancho pasa al título.
-      const marca = `<span class="k">${kindLabel}</span>` + (key ? marcaPublicacionHtml(key, it) : '');
+      const choques = listName === 'feed' ? chocaCon(key, it) : [];
+      const caidos = it.programar && key && key >= claveDeHoy() ? linksCaidos(it) : [];
+      const marca = (choques.length || caidos.length ? '<span class="choque-ico">⚠</span>' : '') +
+        `<span class="k">${kindLabel}</span>` + (key ? marcaPublicacionHtml(key, it) : '');
       if(a){
         tag.className = 'tag tag-truncated';
         tag.style.background = degradadoAngulos(listaAngulos);
         tag.title = tooltip;
         const emoji = ''; // los ángulos se muestran sin emoji
-        tag.innerHTML = `${marca}${puntoEstado}<span class="tag-txt">${escapeHtml(titleText)}${emoji}${escapeHtml(a.name)}${hiddenMark}${marcaAprob}</span>`;
+        tag.innerHTML = `${marca}<span class="tag-txt">${escapeHtml(titleText)}${emoji}${escapeHtml(a.name)}${hiddenMark}${marcaAprob}</span>`;
       }else{
         tag.className = 'tag tag-empty tag-truncated';
         tag.title = tooltip;
-        tag.innerHTML = `${marca}${puntoEstado}<span class="tag-txt">${escapeHtml(titleText + hiddenMark + marcaAprob)}</span>`;
+        tag.innerHTML = `${marca}<span class="tag-txt">${escapeHtml(titleText + hiddenMark + marcaAprob)}</span>`;
+      }
+      if(choques.length){
+        tag.classList.add('tag-choque');
+        tag.title = `⚠ Mismo día y horario: ${fraseChoque(it, choques)}\n\n` + tag.title;
+      }
+      if(caidos.length){
+        tag.classList.add('tag-choque');
+        tag.title = `⚠ No abre ${caidos.join(' ni ')}: Instagram no lo va a poder bajar. Volvé a subirlo.\n\n` + tag.title;
       }
       // Click en el chip: abre ese posteo, no solo el día. Se detiene la propagación porque
       // la celda tiene su propio click que abre el día con todo plegado, y sin esto el
@@ -5408,7 +5597,8 @@
     renderCalendar();
     if(openDate === sourceKey || openDate === targetKey) renderDayPanelItems(openDate);
     const [,, targetDay] = targetKey.split('-');
-    showToast(`Movido al ${parseInt(targetDay,10)} de ${MESES[viewMonth]}`);
+    const movido = `Movido al ${parseInt(targetDay,10)} de ${MESES[viewMonth]}`;
+    if(listName !== 'feed' || !avisarSiChoca(targetKey, item, movido)) showToast(movido);
   }
 
   function escapeHtml(s){
@@ -7524,8 +7714,38 @@
   // Si Vercel Blob rechaza una subida por un límite del plan gratis —almacén suspendido por
   // transferencia o lleno ("Storage quota exceeded … 1GB maximum")—, el resto de la visita sube
   // directo al respaldo (Supabase) sin volver a probar.
-  let blobBloqueado = false;
+  // Ojo: un almacén suspendido por transferencia puede ACEPTAR la subida y después negarle el
+  // archivo a todo el mundo (403). Así no salió un reel el 9/12/2026: la subida "anduvo", pero
+  // Instagram no pudo bajar ni el video ni la portada. Por eso cada archivo se abre apenas se
+  // sube, y si no abre se vuelve a subir al respaldo. La marca dura 24 h en este navegador,
+  // para no subir todo dos veces mientras dure la suspensión; después se vuelve a probar Blob.
+  const BLOB_BLOQUEADO_KEY = 'cc-blob-bloqueado-hasta';
+  let blobBloqueado = (()=>{
+    try{ return Number(localStorage.getItem(BLOB_BLOQUEADO_KEY) || 0) > Date.now(); }catch(e){ return false; }
+  })();
+  const marcarBlobBloqueado = ()=>{
+    blobBloqueado = true;
+    try{ localStorage.setItem(BLOB_BLOQUEADO_KEY, String(Date.now() + 24 * 3600 * 1000)); }catch(e){ /* sin lugar: dura la visita */ }
+  };
   const esBlobBloqueado = (e)=> /suspended|blocked|limit|quota|exceeded|maximum/i.test((e && e.message) || '');
+
+  // Cómo responde un link público, sin descargarlo (HEAD): el código HTTP, o 0 si no se pudo
+  // preguntar (sin conexión, o un sitio que no deja consultarlo desde otra página).
+  async function estadoDeLink(url){
+    try{ return (await fetch(url, { method:'HEAD', cache:'no-store' })).status; }
+    catch(e){ return 0; }
+  }
+  // ¿Abre el archivo recién subido? Un 404 o un error de red pueden ser pasajeros (el archivo
+  // todavía no llegó a todos lados): se prueba hasta tres veces. Un 403 es definitivo.
+  async function abreRecienSubido(url){
+    for(let intento = 0; intento < 3; intento++){
+      const s = await estadoDeLink(url);
+      if(s >= 200 && s < 300) return true;
+      if(s >= 400 && s !== 404) return false;
+      await new Promise(r => setTimeout(r, 1500));
+    }
+    return false;
+  }
 
   // Sube un archivo y devuelve la entrada para item.media. alProgreso recibe 0..1.
   async function subirMedio(file, alProgreso, recortarAlFeed){
@@ -7575,10 +7795,14 @@
           multipart: blob.size > 20 * 1024 * 1024,
           onUploadProgress: e => { if(alProgreso) alProgreso(e.percentage / 100); }
         });
+        // Subió, pero falta saber si alguien lo puede abrir (ver arriba): si no, cuenta como
+        // Blob bloqueado y sigue por el respaldo.
+        if(!(await abreRecienSubido(subido.url))) throw new Error('Blob blocked: el archivo subió pero su link no abre');
         return conMini({ url: subido.url, ruta: json.ruta, tipo, ancho: medidas.ancho || 0, alto: medidas.alto || 0, recortada: !!medidas.recortada });
       }catch(e){
         if(!esBlobBloqueado(e)) throw e;
-        blobBloqueado = true;
+        marcarBlobBloqueado();
+        if(alProgreso) alProgreso(0);
         json = await firmar('supabase');
       }
     }
@@ -7595,6 +7819,10 @@
       xhr.onerror = ()=> reject(new Error('Se cortó la conexión durante la subida'));
       xhr.send(blob);
     });
+    // Mismo control que con Blob: un link que no abre acá no le sirve a Instagram.
+    if(!(await abreRecienSubido(json.url))){
+      throw new Error('El archivo se subió pero su link no abre, así que Instagram tampoco lo podría bajar. Probá de nuevo, o usá "Pegar link" con un link público.');
+    }
 
     return conMini({ url: json.url, ruta: json.ruta, tipo, ancho: medidas.ancho || 0, alto: medidas.alto || 0, recortada: !!medidas.recortada });
   }
@@ -8216,6 +8444,14 @@
       caja.classList.toggle('activa', !!item.programar);
       aviso.classList.remove('ok', 'falta');
       if(pub){ pintarResultado(pub); return; }
+      // Un archivo que no abre no se arregla esperando: se avisa antes que cualquier otra cosa.
+      const caidos = item.programar && key >= claveDeHoy() ? linksCaidos(item) : [];
+      if(caidos.length){
+        aviso.classList.add('falta');
+        aviso.textContent = `⚠ No se va a poder publicar: no abre ${caidos.join(' ni ')} (el link responde error), ` +
+          'así que Instagram tampoco lo va a poder bajar. Volvé a subirlo.';
+        return;
+      }
       if(!item.programar){
         aviso.textContent = faltan.length ? 'Para publicarlo solo falta: ' + faltan.join(' · ') : 'Listo para programar.';
         return;
@@ -8466,6 +8702,7 @@
     const timeInput = buildSelectorHorario(item, ()=>{
       mutateAndRerender(key, ()=>{ monthData[key].feed.sort(compareByTime); });
       enfocarTarjeta(item.id);
+      avisarSiChoca(key, item);
     });
 
     const leftGroup = document.createElement('div');
@@ -8502,6 +8739,17 @@
     leftGroup.appendChild(resumen);
     head.appendChild(leftGroup); head.appendChild(rightGroup);
     card.appendChild(head);
+
+    // Fuera del cuerpo plegable a propósito: con la tarjeta plegada el choque se tiene que
+    // seguir viendo, que es justo cuando uno recorre el día sin abrir nada.
+    const choques = chocaCon(key, item);
+    if(choques.length){
+      const aviso = document.createElement('div');
+      aviso.className = 'aviso-choque';
+      aviso.innerHTML = `<strong>⚠ Mismo día y horario.</strong> ` +
+        escapeHtml(fraseChoque(item, choques)) + '. Cambiá el horario de uno para que no salgan juntos.';
+      card.appendChild(aviso);
+    }
 
     const cuerpo = document.createElement('div');
     cuerpo.className = 'item-body';
@@ -10716,6 +10964,7 @@
       await saveDayNow(destinoKey);
       renderCalendar();
       if(openDate === destinoKey) renderDayPanelItems(destinoKey);
+      return tipo === 'feed' ? chocaCon(destinoKey, copia) : [];
     }else{
       // Otro mes: no está cargado en memoria, así que se lee, se agrega y se guarda ese día
       // suelto. Nunca se sobreescribe lo que ese día ya tenga.
@@ -10725,6 +10974,7 @@
       catch(e){ entry = { feed:[], stories:[] }; }
       entry[tipo].push(copia);
       await storageSet(destinoKey, JSON.stringify(entry));
+      return tipo === 'feed' ? chocaCon(destinoKey, copia, entry) : [];
     }
   }
 
@@ -10747,9 +10997,14 @@
     const btn = $('dupItemConfirm');
     btn.disabled = true; btn.textContent = 'Duplicando…';
     try{
-      await duplicarItemEnFecha(dupPendiente.item, dupPendiente.tipo, destino);
+      const choques = await duplicarItemEnFecha(dupPendiente.item, dupPendiente.tipo, destino);
       const [y,m,d] = destino.split('-').map(Number);
-      showToast(`Duplicado al ${d} de ${MESES[m-1]}`);
+      const hecho = `Duplicado al ${d} de ${MESES[m-1]}`;
+      if(choques && choques.length){
+        showToast(`${hecho} · ⚠ ${fraseChoque(dupPendiente.item, choques)}. Cambiá el horario de uno.`, { aviso:true });
+      }else{
+        showToast(hecho);
+      }
       $('dupItemModal').classList.remove('open');
       dupPendiente = null;
     }catch(e){
