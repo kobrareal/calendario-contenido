@@ -11301,7 +11301,20 @@
   // acceso) para que el menú se abra al instante la próxima vez, aun sin conexión.
   async function marcasParaSelector(){
     const marcas = await Data.marcas();
-    const lista = marcas.map(m => ({ slug: m.slug, nombre: m.nombre || m.slug }));
+    // El nombre que se muestra es el mismo del encabezado de cada calendario (título o
+    // nombre de la marca): en el registro algunas quedaron con el slug ("wfr-vlog").
+    let nombres = {};
+    try{ nombres = await Data.getMany(marcas.flatMap(m => [m.slug + ':calendar-title', m.slug + ':client-name'])); }catch(e){}
+    const leer = (k)=>{
+      const v = nombres[k];
+      if(!v) return '';
+      try{ const d = JSON.parse(v); return (typeof d === 'string' ? d : String(v)).trim(); }
+      catch(e){ return String(v).trim(); }
+    };
+    const lista = marcas.map(m => ({
+      slug: m.slug,
+      nombre: leer(m.slug + ':calendar-title') || leer(m.slug + ':client-name') || m.nombre || m.slug
+    }));
     guardarJSONLocal(MARCAS_LISTA_KEY, lista);
     return lista;
   }
