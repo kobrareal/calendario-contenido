@@ -1746,6 +1746,84 @@
     padding:7px 9px;font-size:12px;
   }
 
+  /* ---------- multicuenta: selector de cuentas en el título ---------- */
+  .cuentas-wrap{position:relative;display:flex;align-items:center;gap:2px;min-width:0;}
+  .cuentas-wrap h1{cursor:pointer;}
+  .cuentas-btn{
+    width:24px;height:24px;border-radius:7px;border:none;background:none;color:var(--muted);
+    display:flex;align-items:center;justify-content:center;cursor:pointer;padding:0;flex-shrink:0;
+    transition:background .15s var(--ease-out), color .15s var(--ease-out);
+  }
+  .cuentas-btn:hover{background:var(--surface-2);color:var(--text);}
+  .cuentas-btn i{font-size:11px;transition:transform 180ms var(--ease-out);}
+  .cuentas-btn[aria-expanded="true"] i{transform:rotate(180deg);}
+  body.read-only .cuentas-btn{display:none;}
+  body.read-only .cuentas-wrap h1{cursor:default;}
+  .cuentas-panel{
+    position:absolute;top:calc(100% + 8px);left:0;z-index:300;
+    width:min(310px, calc(100vw - 24px));max-height:min(72vh, 560px);overflow:auto;padding:10px;
+    /* Casi opaco y con desenfoque: --card-bg es translúcido y dejaba leer la barra de abajo. */
+    background:rgba(14,19,23,.95);border:1px solid var(--border);border-radius:14px;
+    backdrop-filter:var(--glass-blur-sm);-webkit-backdrop-filter:var(--glass-blur-sm);
+    box-shadow:0 18px 40px rgba(0,0,0,.5);
+    transform-origin:top left;transform:scale(1);opacity:1;
+    transition:transform 160ms var(--ease-out), opacity 160ms var(--ease-out);
+  }
+  @starting-style{ .cuentas-panel{ transform:scale(.95); opacity:0; } }
+  .cuentas-panel.yendo{opacity:.55;pointer-events:none;}
+  .cuentas-panel h4{
+    margin:2px 6px 10px;font-size:11px;letter-spacing:.6px;text-transform:uppercase;
+    color:var(--muted);font-weight:600;
+  }
+  .cuentas-buscar{
+    width:100%;box-sizing:border-box;margin-bottom:8px;background:var(--surface);border:1px solid var(--border);
+    border-radius:9px;color:var(--text);padding:8px 10px;font-size:13px;
+  }
+  .cuentas-buscar[hidden]{display:none;}
+  .cuentas-seccion{margin:12px 8px 4px;font-size:10.5px;letter-spacing:.6px;text-transform:uppercase;color:var(--muted-2);}
+  .cuentas-seccion[hidden], .cuenta-fila[hidden]{display:none;}
+  .cuenta-fila{display:flex;align-items:center;gap:2px;}
+  .cuenta-elegir{
+    flex:1;min-width:0;display:flex;align-items:center;gap:10px;padding:6px 8px;border-radius:10px;
+    border:none;background:none;color:var(--text);cursor:pointer;text-align:left;font:inherit;font-size:13.5px;
+    transition:background .15s var(--ease-out), transform 100ms var(--ease-out);
+  }
+  .cuenta-elegir:hover{background:var(--surface-2);}
+  .cuenta-elegir:active{transform:scale(.98);}
+  .cuenta-fila.actual .cuenta-elegir{background:var(--surface-2);}
+  .cuenta-avatar{
+    width:30px;height:30px;border-radius:50%;flex-shrink:0;overflow:hidden;
+    display:flex;align-items:center;justify-content:center;
+    background:var(--surface-3);border:1px solid var(--border);
+    font-size:11px;font-weight:700;color:var(--muted);letter-spacing:.02em;
+  }
+  .cuenta-avatar img{width:100%;height:100%;object-fit:cover;display:block;}
+  .cuenta-nombre{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+  .cuenta-nombre small{display:block;font-size:11px;color:var(--muted-2);overflow:hidden;text-overflow:ellipsis;}
+  .cuenta-elegir .fa-check{color:var(--accent);font-size:12px;flex-shrink:0;}
+  .cuenta-olvidar{
+    width:26px;height:26px;border:none;background:none;border-radius:8px;color:var(--muted-2);
+    cursor:pointer;flex-shrink:0;opacity:0;transition:opacity .15s var(--ease-out), background .15s var(--ease-out);
+  }
+  .cuenta-fila:hover .cuenta-olvidar, .cuenta-olvidar:focus-visible{opacity:1;}
+  .cuenta-olvidar:hover{background:var(--surface-2);color:var(--danger);}
+  @media (hover:none){ .cuenta-olvidar{opacity:1;} }
+  .cuentas-agregar{border-top:1px solid var(--border);margin-top:8px;padding-top:8px;}
+  .cuentas-agregar-btn{
+    width:100%;display:flex;align-items:center;gap:10px;padding:8px;border-radius:10px;border:none;
+    background:none;color:var(--muted);cursor:pointer;font:inherit;font-size:13px;text-align:left;
+    transition:background .15s var(--ease-out), color .15s var(--ease-out);
+  }
+  .cuentas-agregar-btn:hover{background:var(--surface-2);color:var(--text);}
+  .cuentas-agregar-btn i{width:30px;text-align:center;}
+  .cuentas-pin{display:flex;gap:6px;padding:2px;}
+  .cuentas-pin input{
+    flex:1;min-width:0;background:var(--surface);border:1px solid var(--border);border-radius:9px;
+    color:var(--text);padding:8px 10px;font-size:14px;letter-spacing:2px;
+  }
+  .cuentas-error{color:var(--danger);font-size:12px;margin:6px 4px 0;line-height:1.4;}
+  .cuentas-error:empty{display:none;}
+
   /* ---------- notas del mes, debajo del calendario ---------- */
   .notas-mes-box{
     /* margin-top:0 — la separación con el calendario la maneja .dashboard-panels ahora. */
@@ -2710,7 +2788,11 @@
       </div>
       <div>
         <div style="display:flex;align-items:center;gap:8px;">
-          <h1 id="brandTitle">Klix Kobrakool</h1>
+          <!-- Multicuenta: el título abre el selector de cuentas, como el de marcas de Metricool. -->
+          <div class="cuentas-wrap">
+            <h1 id="brandTitle" title="Cambiar de cuenta">Klix Kobrakool</h1>
+            <button type="button" class="cuentas-btn" id="cuentasBtn" title="Cambiar de cuenta" aria-haspopup="true" aria-expanded="false"><i class="fa-solid fa-chevron-down"></i></button>
+          </div>
           <button class="btn ghost icon-only admin-only" id="editTitleBtn" title="Editar título"><i class="fa-solid fa-pen"></i><span class="label">Editar</span></button>
           <!-- El panel de links se arma por JS al abrirlo, para no ocupar lugar en el encabezado. -->
           <div class="links-wrap">
@@ -3708,6 +3790,17 @@
   let today = new Date();
   let viewYear = today.getFullYear();
   let viewMonth = today.getMonth(); // 0-index
+  // ?mes=YYYY-MM lo agrega el selector de cuentas: al saltar a otra marca seguís mirando el
+  // mismo mes. Se saca de la dirección enseguida, así una recarga vuelve al mes actual.
+  (function(){
+    const params = new URLSearchParams(location.search);
+    const mes = params.get('mes');
+    if(!mes) return;
+    if(/^\d{4}-(0[1-9]|1[0-2])$/.test(mes)){ viewYear = +mes.slice(0,4); viewMonth = +mes.slice(5) - 1; }
+    params.delete('mes');
+    const resto = params.toString();
+    try{ history.replaceState(null, '', location.pathname + (resto ? '?' + resto : '') + location.hash); }catch(e){}
+  })();
   let angles = [];
   let monthData = {}; // { "YYYY-MM-DD": {feed:[{id,kind,angle,text,thumb}], stories:[{id,angle,text}]} }
   let openDate = null;
@@ -4302,8 +4395,10 @@
       clientPhotoDataUrl = val ? JSON.parse(val) : '';
     }catch(e){ clientPhotoDataUrl = ''; }
     updateAvatarUI();
+    guardarFotoDeEstaCuenta();
   }
   async function saveClientPhoto(){
+    guardarFotoDeEstaCuenta();
     try{ await storageSet('client-photo', JSON.stringify(clientPhotoDataUrl)); }
     catch(e){ showToast('No se pudo guardar la foto de perfil'); }
   }
@@ -11131,6 +11226,320 @@
     else abrirPanelLinks();
   });
 
+  // ---------- multicuenta: cambiar de calendario sin cerrar sesión ----------
+  // Como el selector de marcas de Metricool: desde el título se salta a otra cuenta sin
+  // pasar por la pantalla del PIN. El administrador ve todas las marcas y entra a cada una
+  // con su propio acceso y ?cliente=, igual que el botón "Ver" del panel de marcas. Quien
+  // entra con el PIN de una marca ve las cuentas que ya abrió en este navegador y puede
+  // sumar otra con su PIN. Los accesos se recuerdan como ya se recordaba el último
+  // (cc-token): quedan en este navegador hasta que se cierra la sesión de cada uno.
+  const CUENTAS_KEY = 'cc-cuentas';
+  const FOTOS_MARCAS_KEY = 'cc-fotos-marcas';
+  const MARCAS_LISTA_KEY = 'cc-marcas-lista';
+
+  function leerJSONLocal(clave, porDefecto){
+    try{
+      const v = JSON.parse(localStorage.getItem(clave) || 'null');
+      return v == null ? porDefecto : v;
+    }catch(e){ return porDefecto; }
+  }
+  function guardarJSONLocal(clave, valor){
+    // Sin lugar o en modo privado el selector anda igual, solo que no recuerda.
+    try{ localStorage.setItem(clave, JSON.stringify(valor)); }catch(e){}
+  }
+  function cuentasGuardadas(){
+    const lista = leerJSONLocal(CUENTAS_KEY, []);
+    return Array.isArray(lista) ? lista.filter(c => c && typeof c.t === 'string' && c.t) : [];
+  }
+  function recordarCuenta(datos){
+    if(!datos || !datos.t) return;
+    const todas = cuentasGuardadas();
+    const previa = todas.find(c => c.t === datos.t) || {};
+    const resto = todas.filter(c => c.t !== datos.t);
+    resto.unshift(Object.assign({}, previa, datos));
+    guardarJSONLocal(CUENTAS_KEY, resto.slice(0, 20));
+  }
+  function olvidarCuenta(token){
+    guardarJSONLocal(CUENTAS_KEY, cuentasGuardadas().filter(c => c.t !== token));
+  }
+
+  // La foto de perfil se guarda achicada a 64 px: las originales pesan cientos de KB y
+  // varias juntas llenarían el almacenamiento del navegador.
+  function miniaturaDeFoto(src){
+    return new Promise(resolve=>{
+      if(!src){ resolve(''); return; }
+      const img = new Image();
+      img.crossOrigin = 'anonymous';
+      img.onload = ()=>{
+        try{
+          const c = document.createElement('canvas');
+          c.width = c.height = 64;
+          const lado = Math.min(img.naturalWidth, img.naturalHeight) || 1;
+          c.getContext('2d').drawImage(img, (img.naturalWidth - lado) / 2, (img.naturalHeight - lado) / 2, lado, lado, 0, 0, 64, 64);
+          resolve(c.toDataURL('image/jpeg', 0.82));
+        }catch(e){ resolve(src.length < 600 ? src : ''); }
+      };
+      img.onerror = ()=> resolve('');
+      img.src = src;
+    });
+  }
+  async function guardarFotoDeEstaCuenta(){
+    if(!TOKEN) return;
+    const mini = await miniaturaDeFoto(clientPhotoDataUrl);
+    if(ES_ADMIN){
+      if(!CLIENT_ID) return;
+      const fotos = leerJSONLocal(FOTOS_MARCAS_KEY, {});
+      if(fotos[CLIENT_ID] === mini) return;
+      fotos[CLIENT_ID] = mini;
+      guardarJSONLocal(FOTOS_MARCAS_KEY, fotos);
+    }else if(cuentasGuardadas().some(c => c.t === TOKEN)){
+      recordarCuenta({ t: TOKEN, f: mini });
+    }
+  }
+
+  // Listado de marcas del administrador. Se guarda solo nombre y slug (nunca los links de
+  // acceso) para que el menú se abra al instante la próxima vez, aun sin conexión.
+  async function marcasParaSelector(){
+    const marcas = await Data.marcas();
+    const lista = marcas.map(m => ({ slug: m.slug, nombre: m.nombre || m.slug }));
+    guardarJSONLocal(MARCAS_LISTA_KEY, lista);
+    return lista;
+  }
+  // Fotos de las marcas que todavía no están guardadas: un solo pedido para todas.
+  async function traerFotosQueFaltan(marcas){
+    const fotos = leerJSONLocal(FOTOS_MARCAS_KEY, {});
+    const faltan = marcas.filter(m => !Object.prototype.hasOwnProperty.call(fotos, m.slug));
+    if(!faltan.length) return null;
+    const valores = await Data.getMany(faltan.map(m => m.slug + ':client-photo'));
+    for(const m of faltan){
+      let src = '';
+      try{ const v = valores[m.slug + ':client-photo']; src = v ? JSON.parse(v) : ''; }catch(e){}
+      fotos[m.slug] = await miniaturaDeFoto(src);
+    }
+    guardarJSONLocal(FOTOS_MARCAS_KEY, fotos);
+    return fotos;
+  }
+
+  function inicialesDe(nombre){
+    const palabras = String(nombre || '?').trim().split(/\s+/).filter(Boolean);
+    return ((palabras[0] || '?')[0] + (palabras[1] ? palabras[1][0] : '')).toUpperCase();
+  }
+  function sinTildes(s){ return String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase(); }
+  const porNombre = (a, b)=> sinTildes(a.nombre).localeCompare(sinTildes(b.nombre));
+
+  async function irACuenta(url){
+    const panel = document.querySelector('.cuentas-panel');
+    if(panel) panel.classList.add('yendo');
+    // Lo que se estaba guardando sale antes de irse: el beforeunload también lo intenta,
+    // pero un pedido lanzado mientras la página se cierra puede quedar a mitad de camino.
+    try{ if(pendingSave) await flushSave(); }catch(e){}
+    const mes = `${viewYear}-${String(viewMonth + 1).padStart(2, '0')}`;
+    location.href = url + (url.includes('?') ? '&' : '?') + 'mes=' + mes;
+  }
+
+  function filaCuenta({ nombre, foto, actual, sub, alElegir, alOlvidar }){
+    const fila = document.createElement('div');
+    fila.className = 'cuenta-fila' + (actual ? ' actual' : '');
+    fila.dataset.buscar = sinTildes(nombre + ' ' + (sub || ''));
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'cuenta-elegir';
+    btn.innerHTML =
+      `<span class="cuenta-avatar">${foto ? `<img src="${escapeHtml(foto)}" alt="">` : escapeHtml(inicialesDe(nombre))}</span>` +
+      `<span class="cuenta-nombre">${escapeHtml(nombre)}${sub ? `<small>${escapeHtml(sub)}</small>` : ''}</span>` +
+      (actual ? '<i class="fa-solid fa-check" aria-label="Cuenta actual"></i>' : '');
+    btn.addEventListener('click', ()=>{ if(actual) cerrarPanelCuentas(); else alElegir(); });
+    fila.appendChild(btn);
+    if(alOlvidar){
+      const x = document.createElement('button');
+      x.type = 'button';
+      x.className = 'cuenta-olvidar';
+      x.title = 'Olvidar esta cuenta en este navegador';
+      x.innerHTML = '<i class="fa-solid fa-xmark"></i>';
+      x.addEventListener('click', (e)=>{ e.stopPropagation(); alOlvidar(); });
+      fila.appendChild(x);
+    }
+    return fila;
+  }
+
+  function cerrarPanelCuentas(){
+    const abierto = document.querySelector('.cuentas-panel');
+    if(abierto) abierto.remove();
+  }
+
+  async function abrirPanelCuentas(){
+    cerrarPanelCuentas();
+    const boton = $('cuentasBtn');
+    const panel = document.createElement('div');
+    panel.className = 'cuentas-panel';
+    panel.innerHTML =
+      '<h4>Cambiar de cuenta</h4>' +
+      '<input type="search" class="cuentas-buscar" placeholder="Buscar cuenta…" aria-label="Buscar cuenta" />' +
+      '<div class="cuentas-lista"></div>';
+    boton.parentElement.appendChild(panel);
+    boton.setAttribute('aria-expanded', 'true');
+    // En el teléfono el título queda corrido a la derecha y el menú se salía de la pantalla:
+    // se corre hacia la izquierda lo justo para que entre entero.
+    const bordeDerecho = document.documentElement.clientWidth - 12;
+    // Con offsetWidth y no con el ancho del rectángulo: al abrir, la animación de entrada
+    // lo tiene achicado al 95 % y la cuenta daría corta.
+    const izq = panel.getBoundingClientRect().left, der = izq + panel.offsetWidth;
+    if(der > bordeDerecho) panel.style.left = Math.max(12 - izq, bordeDerecho - der) + 'px';
+    // Se cierra por afuera, con Escape o al elegir: en todos los casos la flechita vuelve.
+    const vigia = new MutationObserver(()=>{
+      if(panel.isConnected) return;
+      boton.setAttribute('aria-expanded', 'false');
+      vigia.disconnect();
+    });
+    vigia.observe(boton.parentElement, { childList: true });
+    cerrarAlClickearAfuera(panel, '#cuentasBtn, #brandTitle');
+
+    const buscar = panel.querySelector('.cuentas-buscar');
+    const lista = panel.querySelector('.cuentas-lista');
+    let marcas = ES_ADMIN ? leerJSONLocal(MARCAS_LISTA_KEY, []) : [];
+    let fotos = leerJSONLocal(FOTOS_MARCAS_KEY, {});
+    let estadoMarcas = marcas.length ? 'ok' : 'cargando';
+
+    const filtrar = ()=>{
+      const q = sinTildes(buscar.value.trim());
+      lista.querySelectorAll('.cuenta-fila').forEach(f=>{ f.hidden = !!q && !f.dataset.buscar.includes(q); });
+      lista.querySelectorAll('.cuentas-seccion').forEach(t=>{
+        let sig = t.nextElementSibling, alguna = false;
+        while(sig && !sig.classList.contains('cuentas-seccion')){ if(sig.classList.contains('cuenta-fila') && !sig.hidden) alguna = true; sig = sig.nextElementSibling; }
+        t.hidden = !alguna;
+      });
+    };
+
+    const pintar = ()=>{
+      lista.innerHTML = '';
+      const guardadas = cuentasGuardadas();
+      let total = 0;
+      if(ES_ADMIN){
+        if(!marcas.length){
+          const vacio = document.createElement('div');
+          vacio.className = 'links-empty';
+          vacio.textContent = estadoMarcas === 'cargando' ? 'Cargando marcas…' : 'No se pudo cargar el listado de marcas.';
+          lista.appendChild(vacio);
+        }
+        [...marcas].sort(porNombre).forEach(m=>{
+          total++;
+          lista.appendChild(filaCuenta({
+            nombre: m.nombre, foto: fotos[m.slug], actual: m.slug === CLIENT_ID,
+            alElegir: ()=> irACuenta(`/${encodeURIComponent(TOKEN)}?cliente=${encodeURIComponent(m.slug)}`)
+          }));
+        });
+        // Accesos de otra gente que se abrieron en este navegador. Los PIN de marcas que ya
+        // están en la lista de arriba no se repiten: desde acá se entra igual a esa marca.
+        const ajenas = guardadas.filter(c => c.t !== TOKEN && (c.r === 'admin' || !marcas.some(m => m.slug === c.s))).map(c => Object.assign({ nombre: c.n || 'Cuenta sin nombre' }, c));
+        if(ajenas.length){
+          const t = document.createElement('div');
+          t.className = 'cuentas-seccion';
+          t.textContent = 'Otros accesos guardados';
+          lista.appendChild(t);
+          ajenas.sort(porNombre).forEach(c=>{
+            total++;
+            lista.appendChild(filaCuenta({
+              nombre: c.nombre, foto: c.f, sub: c.r === 'admin' ? 'Administrador · todas las marcas' : 'Acceso de la marca',
+              alElegir: ()=> irACuenta('/' + encodeURIComponent(c.t)),
+              alOlvidar: ()=>{ olvidarCuenta(c.t); pintar(); }
+            }));
+          });
+        }
+      }else{
+        guardadas.map(c => Object.assign({ nombre: c.n || 'Cuenta sin nombre' }, c)).sort(porNombre).forEach(c=>{
+          total++;
+          const actual = c.t === TOKEN;
+          lista.appendChild(filaCuenta({
+            nombre: c.nombre, foto: c.f, actual,
+            sub: c.r === 'admin' ? 'Administrador · todas las marcas' : '',
+            alElegir: ()=> irACuenta('/' + encodeURIComponent(c.t)),
+            alOlvidar: actual ? null : ()=>{ olvidarCuenta(c.t); pintar(); }
+          }));
+        });
+      }
+      buscar.hidden = total < 7;
+      filtrar();
+    };
+
+    buscar.addEventListener('input', filtrar);
+    buscar.addEventListener('keydown', (e)=>{
+      if(e.key !== 'Enter') return;
+      const primera = lista.querySelector('.cuenta-fila:not([hidden]) .cuenta-elegir');
+      if(primera) primera.click();
+    });
+
+    // Agregar otra cuenta con su PIN, sin salir de esta.
+    const agregar = document.createElement('div');
+    agregar.className = 'cuentas-agregar';
+    const abrirForm = document.createElement('button');
+    abrirForm.type = 'button';
+    abrirForm.className = 'cuentas-agregar-btn';
+    abrirForm.innerHTML = '<i class="fa-solid fa-plus"></i> Agregar otra cuenta con su PIN';
+    agregar.appendChild(abrirForm);
+    abrirForm.addEventListener('click', ()=>{
+      agregar.innerHTML =
+        '<div class="cuentas-pin">' +
+        '<input type="text" inputmode="numeric" maxlength="12" autocomplete="off" placeholder="PIN de la otra cuenta" aria-label="PIN de la otra cuenta" />' +
+        '<button type="button" class="btn primary small">Entrar</button></div>' +
+        '<p class="cuentas-error"></p>';
+      const input = agregar.querySelector('input');
+      const ir = agregar.querySelector('button');
+      const error = agregar.querySelector('.cuentas-error');
+      const entrar = async ()=>{
+        const pin = input.value.trim();
+        if(!pin){ error.textContent = 'Escribí el PIN.'; return; }
+        ir.disabled = true; ir.textContent = 'Verificando…'; error.textContent = '';
+        try{
+          const res = await fetch('/api/entrar', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ pin })
+          });
+          const json = await res.json().catch(()=>null);
+          if(!res.ok || !json || !json.token) throw new Error((json && json.error) || 'No se pudo verificar el PIN.');
+          if(json.token === TOKEN) throw new Error('Ese PIN es el de esta misma cuenta.');
+          recordarCuenta({ t: json.token });
+          irACuenta('/' + encodeURIComponent(json.token));
+        }catch(e){
+          error.textContent = e.message || 'No se pudo conectar.';
+          ir.disabled = false; ir.textContent = 'Entrar';
+        }
+      };
+      ir.addEventListener('click', entrar);
+      input.addEventListener('keydown', (e)=>{ if(e.key === 'Enter') entrar(); });
+      input.focus();
+    });
+    panel.appendChild(agregar);
+
+    pintar();
+    if(!buscar.hidden) buscar.focus();
+
+    if(ES_ADMIN){
+      try{
+        marcas = await marcasParaSelector();
+        estadoMarcas = 'ok';
+      }catch(e){ if(!marcas.length) estadoMarcas = 'error'; }
+      if(!panel.isConnected) return;
+      const q = buscar.value;
+      pintar();
+      buscar.value = q; filtrar();
+      try{
+        const nuevas = await traerFotosQueFaltan(marcas);
+        if(nuevas && panel.isConnected){ fotos = nuevas; pintar(); }
+      }catch(e){ /* sin fotos quedan las iniciales */ }
+    }
+  }
+
+  const alternarPanelCuentas = ()=>{
+    if(IS_READONLY) return;
+    if(document.querySelector('.cuentas-panel')) cerrarPanelCuentas();
+    else abrirPanelCuentas();
+  };
+  $('cuentasBtn').addEventListener('click', alternarPanelCuentas);
+  $('brandTitle').addEventListener('click', alternarPanelCuentas);
+  document.addEventListener('keydown', (e)=>{
+    if(e.key === 'Escape' && document.querySelector('.cuentas-panel')) cerrarPanelCuentas();
+  });
+
   // ---------- ideas panel (content ideas for later, independent of any month) ----------
   let ideas = [];
   let newIdeaAngleIds = []; // ángulos elegidos en el formulario de alta
@@ -12395,8 +12804,11 @@
     $('settingsModal').classList.add('open');
   });
   $('cerrarSesionBtn').addEventListener('click', ()=>{
-    if(!confirm('¿Cerrar sesión en este navegador?\n\nVas a necesitar tu PIN para volver a entrar.')) return;
+    const otras = cuentasGuardadas().filter(c => c.t !== TOKEN).length;
+    if(!confirm('¿Cerrar sesión de esta cuenta en este navegador?\n\nVas a necesitar su PIN para volver a entrar.' +
+      (otras ? `\nLas otras ${otras === 1 ? 'cuenta guardada sigue' : otras + ' cuentas guardadas siguen'} disponible${otras === 1 ? '' : 's'}.` : ''))) return;
     try{ localStorage.removeItem('cc-token'); localStorage.removeItem('cc-nombre'); }catch(e){}
+    olvidarCuenta(TOKEN);
     location.href = '/';
   });
 
@@ -12649,25 +13061,45 @@
       recordado = localStorage.getItem('cc-token') || '';
       nombreRecordado = localStorage.getItem('cc-nombre') || '';
     }catch(e){}
-    if(recordado){
+    // Multicuenta: todas las cuentas abiertas en este navegador, no solo la última. La de
+    // antes del multicuenta (solo cc-token) se suma para no perder el atajo.
+    const cuentas = cuentasGuardadas();
+    if(recordado && !cuentas.some(c => c.t === recordado)) cuentas.unshift({ t: recordado, n: nombreRecordado });
+    const pintarRecordadas = ()=>{
       const zona = document.getElementById('zonaRecordado');
+      if(!cuentas.length){ zona.innerHTML = ''; return; }
+      const limpio = (t)=> String(t || '').replace(/[<>&"]/g, '');
       zona.innerHTML =
         '<div style="border-top:1px solid rgba(255,255,255,.12);margin-top:14px;padding-top:14px;">' +
-        '<button id="seguirComo" style="width:100%;background:rgba(255,255,255,.09);border:1px solid rgba(255,255,255,.16);' +
-        'border-radius:10px;color:#f4f2fb;padding:11px;font-size:13.5px;cursor:pointer;">Continuar como ' +
-        (nombreRecordado ? nombreRecordado.replace(/[<>&]/g, '') : 'la última sesión') + '</button>' +
+        cuentas.map((c, i) =>
+          '<div style="display:flex;gap:6px;margin-bottom:6px;">' +
+          '<button data-seguir="' + i + '" style="flex:1;min-width:0;background:rgba(255,255,255,.09);border:1px solid rgba(255,255,255,.16);' +
+          'border-radius:10px;color:#f4f2fb;padding:11px;font-size:13.5px;cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">Continuar como ' +
+          (limpio(c.n) || 'la última sesión') + '</button>' +
+          '<button data-olvidar="' + i + '" title="Olvidar esta cuenta en este navegador" style="width:40px;background:none;' +
+          'border:1px solid rgba(255,255,255,.12);border-radius:10px;color:#615c72;font-size:15px;cursor:pointer;">×</button>' +
+          '</div>'
+        ).join('') +
         '<button id="olvidarSesion" style="background:none;border:none;color:#615c72;font-size:11.5px;' +
-        'cursor:pointer;margin-top:8px;text-decoration:underline;">No soy yo, olvidar esta sesión</button>' +
+        'cursor:pointer;margin-top:4px;text-decoration:underline;">No soy yo, olvidar ' + (cuentas.length > 1 ? 'todas las sesiones' : 'esta sesión') + '</button>' +
         '</div>';
-      document.getElementById('seguirComo').addEventListener('click', ()=>{
-        location.href = '/' + encodeURIComponent(recordado);
-      });
+      zona.querySelectorAll('[data-seguir]').forEach(b => b.addEventListener('click', ()=>{
+        location.href = '/' + encodeURIComponent(cuentas[+b.dataset.seguir].t);
+      }));
+      zona.querySelectorAll('[data-olvidar]').forEach(b => b.addEventListener('click', ()=>{
+        const c = cuentas.splice(+b.dataset.olvidar, 1)[0];
+        olvidarCuenta(c.t);
+        if(c.t === recordado){ try{ localStorage.removeItem('cc-token'); localStorage.removeItem('cc-nombre'); }catch(e){} }
+        pintarRecordadas();
+      }));
       document.getElementById('olvidarSesion').addEventListener('click', ()=>{
-        try{ localStorage.removeItem('cc-token'); localStorage.removeItem('cc-nombre'); }catch(e){}
-        document.getElementById('zonaRecordado').innerHTML = '';
+        try{ localStorage.removeItem('cc-token'); localStorage.removeItem('cc-nombre'); localStorage.removeItem(CUENTAS_KEY); }catch(e){}
+        cuentas.length = 0;
+        pintarRecordadas();
         document.getElementById('pinInput').focus();
       });
-    }
+    };
+    pintarRecordadas();
   }
 
   // ---------- app instalable ----------
@@ -12726,6 +13158,7 @@
       // llevaba puesta la sesión recordada junto con el atajo para volver a entrar.
       if(TOKEN){
         try{ localStorage.removeItem('cc-token'); localStorage.removeItem('cc-nombre'); }catch(err){}
+        olvidarCuenta(TOKEN);
       }
       pantallaSinAcceso(
         TOKEN
@@ -12746,6 +13179,8 @@
       ? slugify(new URLSearchParams(location.search).get('cliente') || '')
       : (sesion.slug || '');
     document.body.classList.toggle('rol-editor', !ES_ADMIN);
+    // Queda en la lista del selector de cuentas de este navegador.
+    recordarCuenta({ t: TOKEN, n: NOMBRE_SESION, r: sesion.rol || '', s: sesion.slug || '' });
 
     // Solo lo que se ve. El mes cuenta como 4 pasos internos (leer días, marcadores,
     // notas, migración) así la barra no se queda "clavada al 90%" durante la fase más
