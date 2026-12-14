@@ -3,6 +3,8 @@
 //
 // POST { token, cliente, accion }:
 //   leer         { desde, hasta: 'AAAA-MM-DD' }  lo guardado de las tres redes
+//   agenda       { desde, hasta }  lo programado en el calendario, resumido, con su link de IG
+// Con el encabezado X-Llave-Analista en vez de token, solo leer y agenda (ver esAnalista).
 //   conectar     { red: 'youtube'|'tiktok', volver }  devuelve la URL para autorizar
 //   desconectar  { red }
 //   tomar        (solo administrador) una toma ahora de esa marca, sin esperar al reloj
@@ -12,12 +14,60 @@
 //
 // Los tokens nunca salen de acá: el navegador ve el nombre de la cuenta, nada más.
 
-const { resolverToken, leerRegistro } = require('../lib/acceso');
-const { marcaDe, guardarJson, borrarClave, firmar, verificar, APP_SECRET } = require('../lib/instagram');
+const crypto = require('crypto');
+const { resolverToken, leerRegistro, leerClaves } = require('../lib/acceso');
+const {
+  marcaDe, guardarJson, borrarClave, firmar, verificar, APP_SECRET, leerJson, claveRegistro, prefijoDatos
+} = require('../lib/instagram');
 const M = require('../lib/metricas');
 
 const VIGENCIA_STATE_MS = 15 * 60 * 1000;
 const DIA_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+// Llave del analista de marketing (Claude, desde la PC de la marca): solo puede LEER métricas y
+// la agenda, de cualquier marca, sin pasar por el navegador. La llave vive en esa PC
+// (~/.claude/.kobrakool-analista) y se manda en el encabezado X-Llave-Analista; acá solo está su
+// huella sha256, que no sirve para reconstruirla. Para darla de baja, cambiar o borrar la huella.
+const HUELLA_ANALISTA = '54838b9eea565a0980edb5b1b56373d2e70cd0fbbb9203209b99aa6ed32075ce';
+function esAnalista(req) {
+  const llave = String(req.headers['x-llave-analista'] || '');
+  if (!llave || !HUELLA_ANALISTA) return false;
+  const h = crypto.createHash('sha256').update(llave).digest();
+  const esperada = Buffer.from(HUELLA_ANALISTA, 'hex');
+  return h.length === esperada.length && crypto.timingSafeEqual(h, esperada);
+}
+
+// Lo programado entre dos días, resumido, con lo que pasó al publicarse (estado y link de IG,
+// que es lo que permite cruzar cada posteo con sus números).
+async function agenda(marca, desde, hasta) {
+  const dias = [];
+  for (let t = Date.parse(desde + 'T12:00:00-03:00'); M.diaLocal(t) <= hasta && dias.length < 93; t += 86400000) dias.push(M.diaLocal(t));
+  const pref = prefijoDatos(marca);
+  const [valores, registro] = await Promise.all([
+    leerClaves({ rol: 'admin' }, dias.map(d => pref + d)),
+    leerJson(claveRegistro(marca), {})
+  ]);
+  const salida = [];
+  for (const dia of dias) {
+    let entrada;
+    try { entrada = JSON.parse(valores[pref + dia] || '{}'); } catch (e) { continue; }
+    for (const lista of ['feed', 'stories']) {
+      for (const it of (Array.isArray(entrada[lista]) ? entrada[lista] : [])) {
+        if (!it || !it.id) continue;
+        const pub = registro[`${dia}|${it.id}`] || {};
+        salida.push({
+          dia, lista, id: it.id, hora: it.time || '', tipo: lista === 'stories' ? 'story' : (it.kind || ''),
+          titulo: String(it.title || '').slice(0, 120), copy: String(it.copy || '').slice(0, 300),
+          angulo: it.angle || '', estado: it.status || '', automatico: !!it.programar,
+          colaboradores: Array.isArray(it.colaboradores) ? it.colaboradores : [],
+          archivos: Array.isArray(it.media) ? it.media.length : 0,
+          publicacion: pub.estado || '', link: pub.permalink || '', error: pub.error || ''
+        });
+      }
+    }
+  }
+  return salida;
+}
 
 function volverA(res, ruta, red, resultado) {
   const url = new URL(ruta || '/', 'https://x');
@@ -95,17 +145,23 @@ module.exports = async (req, res) => {
   }
 
   let sesion;
-  try { sesion = await resolverToken(cuerpo.token); }
-  catch (e) { return res.status(502).json({ error: 'No se pudo verificar el acceso.' }); }
-  if (!sesion) return res.status(401).json({ error: 'Link inválido o dado de baja.' });
+  if (esAnalista(req)) {
+    if (!['leer', 'agenda'].includes(cuerpo.accion)) return res.status(403).json({ error: 'La llave del analista solo lee.' });
+    sesion = { rol: 'admin', analista: true };
+  } else {
+    try { sesion = await resolverToken(cuerpo.token); }
+    catch (e) { return res.status(502).json({ error: 'No se pudo verificar el acceso.' }); }
+    if (!sesion) return res.status(401).json({ error: 'Link inválido o dado de baja.' });
+  }
   const marca = marcaDe(sesion, cuerpo.cliente);
 
   try {
-    if (cuerpo.accion === 'leer') {
+    if (cuerpo.accion === 'leer' || cuerpo.accion === 'agenda') {
       const hoy = M.diaLocal(Date.now());
       const hasta = DIA_RE.test(cuerpo.hasta || '') ? cuerpo.hasta : hoy;
       const desde = DIA_RE.test(cuerpo.desde || '') ? cuerpo.desde : M.diaLocal(Date.now() - 30 * 86400000);
       if (desde > hasta) return res.status(400).json({ error: '"desde" es posterior a "hasta".' });
+      if (cuerpo.accion === 'agenda') return res.status(200).json({ marca, desde, hasta, posteos: await agenda(marca, desde, hasta) });
       return res.status(200).json({ marca, desde, hasta, redes: await M.leerMetricas(marca, desde, hasta) });
     }
 
