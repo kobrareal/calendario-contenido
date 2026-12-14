@@ -4781,9 +4781,10 @@
         if(promoverEn(key, monthData[key], ahora)) cambiados++;
         continue;
       }
-      let fresco;
+      // val afuera del try: se usa más abajo para fijar la versión base del día.
+      let fresco, val;
       try{
-        const val = await Data.get(clientKey(key));
+        val = await Data.get(clientKey(key));
         fresco = val ? normalizeEntry(JSON.parse(val)) : null;
       }catch(e){
         // Sin la versión de la base no se guarda nada: es preferible que el chip diga
