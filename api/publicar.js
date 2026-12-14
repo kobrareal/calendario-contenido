@@ -21,6 +21,7 @@
 const { leerRegistro, leerClaves } = require('../lib/acceso');
 const { borrarArchivos } = require('../lib/archivos');
 const { revisarAvisos } = require('../lib/avisos');
+const { tomarMetricas } = require('../lib/metricas');
 const {
   APP_SECRET, claveConexion, claveRegistro, prefijoDatos, leerJson, guardarJson, graph
 } = require('../lib/instagram');
@@ -424,6 +425,14 @@ module.exports = async (req, res) => {
   // final y aparte: un mail que no sale no puede frenar ni atrasar una publicación.
   try { (await revisarAvisos(registroMarcas)).forEach(l => informe.push(l)); }
   catch (e) { informe.push('avisos: ' + e.message); }
+
+  // Métricas propias de Instagram, YouTube y TikTok (lib/metricas.js): una toma liviana, como
+  // mucho cada 10 minutos y solo con el tiempo que sobre. Va última y con tope propio: no puede
+  // atrasar ninguna publicación, y la vuelta tiene que terminar antes de los 30 s del reloj (cron-job.org).
+  if (Date.now() - arranque < 15000) {
+    try { (await tomarMetricas(registroMarcas, { hasta: arranque + 21000 })).forEach(l => informe.push(l)); }
+    catch (e) { informe.push('métricas: ' + e.message); }
+  }
 
   return res.status(200).json({ ok: true, ms: Date.now() - arranque, informe });
 };

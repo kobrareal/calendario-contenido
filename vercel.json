@@ -6,6 +6,10 @@
   },
   "rewrites": [
     {
+      "source": "/api/oauth-callback",
+      "destination": "/api/metricas"
+    },
+    {
       "source": "/wayfarer/privacidad",
       "destination": "/privacidad.html"
     },
