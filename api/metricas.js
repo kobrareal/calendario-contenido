@@ -4,7 +4,9 @@
 // POST { token, cliente, accion }:
 //   leer         { desde, hasta: 'AAAA-MM-DD' }  lo guardado de las tres redes
 //   agenda       { desde, hasta }  lo programado en el calendario, resumido, con su link de IG
-// Con el encabezado X-Llave-Analista en vez de token, solo leer y agenda (ver esAnalista).
+//   comentarios  { desde, hasta }  los comentarios de Instagram que la cuenta no contestó, de los
+//                posteos publicados entre esos días (solo lee; responder se sigue haciendo a mano)
+// Con el encabezado X-Llave-Analista en vez de token, solo leer, agenda y comentarios (ver esAnalista).
 //   conectar     { red: 'youtube'|'tiktok', volver }  devuelve la URL para autorizar
 //   desconectar  { red }
 //   tomar        (solo administrador) una toma ahora de esa marca, sin esperar al reloj
@@ -17,7 +19,7 @@
 const crypto = require('crypto');
 const { resolverToken, leerRegistro, leerClaves } = require('../lib/acceso');
 const {
-  marcaDe, guardarJson, borrarClave, firmar, verificar, APP_SECRET, leerJson, claveRegistro, prefijoDatos, PERMISOS
+  claveConexion: claveConexionIG, marcaDe, guardarJson, borrarClave, firmar, verificar, APP_SECRET, leerJson, claveRegistro, prefijoDatos, PERMISOS
 } = require('../lib/instagram');
 const M = require('../lib/metricas');
 
@@ -35,6 +37,47 @@ function esAnalista(req) {
   const h = crypto.createHash('sha256').update(llave).digest();
   const esperada = Buffer.from(HUELLA_ANALISTA, 'hex');
   return h.length === esperada.length && crypto.timingSafeEqual(h, esperada);
+}
+
+// Comentarios de Instagram sin contestar en los posteos publicados entre dos días. Un comentario
+// cuenta como contestado si alguna respuesta de su hilo es de la propia cuenta. Los de la propia
+// cuenta no se listan. Solo lee: no responde, no oculta, no borra.
+async function comentariosIG(marca, desde, hasta) {
+  const c = await leerJson(claveConexionIG(marca), null);
+  if (!c || !c.token) return { conectada: false, posteos: [] };
+  const IG = 'https://graph.instagram.com/v23.0', token = c.token, yo = String(c.usuario || '').toLowerCase();
+  const media = await M.pedir(`${IG}/${c.cuentaId}/media`, {
+    params: { fields: 'id,caption,media_product_type,media_type,timestamp,permalink,comments_count', limit: '30', access_token: token }, timeout: 9000
+  });
+  const posteos = (media.data || []).filter(p => {
+    const d = M.diaLocal(Date.parse(p.timestamp));
+    return d >= desde && d <= hasta;
+  });
+  const salida = [];
+  for (const p of posteos) {
+    const item = {
+      id: p.id, fecha: p.timestamp, link: p.permalink, tipo: p.media_product_type === 'REELS' ? 'reel' : (p.media_type === 'CAROUSEL_ALBUM' ? 'carrusel' : 'post'),
+      texto: String(p.caption || '').split('\n')[0].slice(0, 120), total: p.comments_count || 0, sinContestar: []
+    };
+    if (item.total) {
+      let url = `${IG}/${p.id}/comments`, params = { fields: 'id,text,timestamp,username,like_count,replies{id,text,timestamp,username}', limit: '50', access_token: token };
+      for (let pag = 0; url && pag < 4; pag++) {
+        const j = await M.pedir(url, { params, timeout: 9000 });
+        for (const k of j.data || []) {
+          if (String(k.username || '').toLowerCase() === yo) continue;
+          const resp = (k.replies && k.replies.data) || [];
+          if (resp.some(r => String(r.username || '').toLowerCase() === yo)) continue;
+          item.sinContestar.push({
+            id: k.id, usuario: k.username || '', texto: String(k.text || '').slice(0, 500), fecha: k.timestamp, likes: k.like_count || 0,
+            otrasRespuestas: resp.length
+          });
+        }
+        url = j.paging && j.paging.next; params = undefined;
+      }
+    }
+    salida.push(item);
+  }
+  return { conectada: true, cuenta: c.usuario || '', posteos: salida };
 }
 
 // Lo programado entre dos días, resumido, con lo que pasó al publicarse (estado y link de IG,
@@ -146,7 +189,7 @@ module.exports = async (req, res) => {
 
   let sesion;
   if (esAnalista(req)) {
-    if (!['leer', 'agenda'].includes(cuerpo.accion)) return res.status(403).json({ error: 'La llave del analista solo lee.' });
+    if (!['leer', 'agenda', 'comentarios'].includes(cuerpo.accion)) return res.status(403).json({ error: 'La llave del analista solo lee.' });
     sesion = { rol: 'admin', analista: true };
   } else {
     try { sesion = await resolverToken(cuerpo.token); }
@@ -156,12 +199,13 @@ module.exports = async (req, res) => {
   const marca = marcaDe(sesion, cuerpo.cliente);
 
   try {
-    if (cuerpo.accion === 'leer' || cuerpo.accion === 'agenda') {
+    if (cuerpo.accion === 'leer' || cuerpo.accion === 'agenda' || cuerpo.accion === 'comentarios') {
       const hoy = M.diaLocal(Date.now());
       const hasta = DIA_RE.test(cuerpo.hasta || '') ? cuerpo.hasta : hoy;
       const desde = DIA_RE.test(cuerpo.desde || '') ? cuerpo.desde : M.diaLocal(Date.now() - 30 * 86400000);
       if (desde > hasta) return res.status(400).json({ error: '"desde" es posterior a "hasta".' });
       if (cuerpo.accion === 'agenda') return res.status(200).json({ marca, desde, hasta, posteos: await agenda(marca, desde, hasta) });
+      if (cuerpo.accion === 'comentarios') return res.status(200).json({ marca, desde, hasta, ...(await comentariosIG(marca, desde, hasta)) });
       return res.status(200).json({
         marca, desde, hasta, redes: await M.leerMetricas(marca, desde, hasta),
         // Si la conexión de Instagram ya pide el permiso de estadísticas, reconectar lo arregla.
