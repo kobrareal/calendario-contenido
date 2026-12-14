@@ -57,7 +57,7 @@ async function comentariosIG(marca, desde, hasta) {
   for (const p of posteos) {
     const item = {
       id: p.id, fecha: p.timestamp, link: p.permalink, tipo: p.media_product_type === 'REELS' ? 'reel' : (p.media_type === 'CAROUSEL_ALBUM' ? 'carrusel' : 'post'),
-      texto: String(p.caption || '').split('\n')[0].slice(0, 120), total: p.comments_count || 0, sinContestar: []
+      texto: String(p.caption || '').split('\n')[0].slice(0, 120), total: p.comments_count || 0, leidos: 0, contestados: 0, sinContestar: []
     };
     if (item.total) {
       let url = `${IG}/${p.id}/comments`, params = { fields: 'id,text,timestamp,username,like_count,replies{id,text,timestamp,username}', limit: '50', access_token: token };
@@ -65,8 +65,9 @@ async function comentariosIG(marca, desde, hasta) {
         const j = await M.pedir(url, { params, timeout: 9000 });
         for (const k of j.data || []) {
           if (String(k.username || '').toLowerCase() === yo) continue;
+          item.leidos++;
           const resp = (k.replies && k.replies.data) || [];
-          if (resp.some(r => String(r.username || '').toLowerCase() === yo)) continue;
+          if (resp.some(r => String(r.username || '').toLowerCase() === yo)) { item.contestados++; continue; }
           item.sinContestar.push({
             id: k.id, usuario: k.username || '', texto: String(k.text || '').slice(0, 500), fecha: k.timestamp, likes: k.like_count || 0,
             otrasRespuestas: resp.length
