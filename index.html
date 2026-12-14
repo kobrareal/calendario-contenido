@@ -4445,6 +4445,7 @@
           try{ monthData[keys[i]] = normalizeEntry(JSON.parse(val)); }catch(e){ /* skip corrupt entry */ }
         }
       });
+      ultimaLecturaMes = Date.now();
     }catch(e){ /* keep whatever was loaded */ }
     if(onProgress) onProgress(0.4);
     await loadAnotaciones(); // las marcas del mes (feriados, lanzamientos) viven aparte
@@ -4469,30 +4470,77 @@
     return new Date(y, m - 1, d, hh || 0, mm || 0).getTime();
   }
 
-  // Recorre el mes que está cargado —es el único que está en memoria— y guarda de a un día
-  // entero, no de a un posteo. Devuelve cuántos pasaron.
+  // Recorre el mes que está cargado —es el único que está en memoria— y devuelve cuántos días
+  // cambiaron.
+  //
+  // Lo que se guarda NO es la copia en memoria: esta revisión corre sola cada minuto en
+  // cualquier pestaña abierta, y una pestaña que quedó abierta desde hace dos días (o un
+  // celular que vuelve de estar dormido) tiene el día como era entonces. Guardar esa copia
+  // borraba sin aviso, y sin pasar por la papelera, todo lo que se hubiera cargado después
+  // desde otro lado: pasó en diciembre de 2026 con una story, un posteo y un carrusel del
+  // sábado, que desaparecieron antes de su hora y por eso tampoco quedaron como error. Ahora
+  // se vuelve a leer el día de la base, se le cambia el estado a esa versión y se guarda esa.
+  function promoverEn(key, entrada, ahora){
+    let tocado = false;
+    ['feed','stories'].forEach(lista=>{
+      ((entrada || {})[lista] || []).forEach(it=>{
+        if(it.status !== 'programado') return;
+        if(momentoDelPosteo(key, it) > ahora) return;
+        it.status = 'publicado';
+        tocado = true;
+      });
+    });
+    return tocado;
+  }
   async function promoverProgramados(){
     const ahora = Date.now();
-    const dias = [];
-    Object.keys(monthData).forEach(key=>{
-      let tocado = false;
-      ['feed','stories'].forEach(lista=>{
-        ((monthData[key] || {})[lista] || []).forEach(it=>{
-          if(it.status !== 'programado') return;
-          if(momentoDelPosteo(key, it) > ahora) return;
-          it.status = 'publicado';
-          tocado = true;
-        });
-      });
-      if(tocado) dias.push(key);
-    });
+    // Primero solo se mira, sin tocar nada: qué días tienen algo que ya pasó su hora.
+    const dias = Object.keys(monthData).filter(key=>
+      ['feed','stories'].some(lista=> ((monthData[key] || {})[lista] || []).some(it=>
+        it.status === 'programado' && momentoDelPosteo(key, it) <= ahora))
+    );
     if(!dias.length) return 0;
-    // En el link de solo lectura el cambio se ve pero no se guarda: ese link es para mirar,
-    // y escribir desde ahí sería la única cosa que hace sin que nadie se lo pida.
-    if(!IS_READONLY){
-      for(const key of dias) await saveDayNow(key);
+    let cambiados = 0;
+    for(const key of dias){
+      // En el link de solo lectura el cambio se ve pero no se guarda: ese link es para mirar,
+      // y escribir desde ahí sería la única cosa que hace sin que nadie se lo pida.
+      // Con el día abierto en el panel tampoco se toca la base: la persona lo está editando
+      // y su propio guardado se va a llevar el estado nuevo. Lo mismo si hay un guardado de
+      // ese día esperando salir.
+      const abierto = openDate === key && $('dayOverlay').classList.contains('open');
+      const esperando = pendingSave && pendingSave.key === key;
+      if(IS_READONLY || abierto || esperando){
+        if(promoverEn(key, monthData[key], ahora)) cambiados++;
+        continue;
+      }
+      let fresco;
+      try{
+        const val = await Data.get(clientKey(key));
+        fresco = val ? normalizeEntry(JSON.parse(val)) : null;
+      }catch(e){
+        // Sin la versión de la base no se guarda nada: es preferible que el chip diga
+        // "programado" un rato más a pisar el día con una copia vieja.
+        continue;
+      }
+      if(!fresco) continue; // en la base el día ya no existe: no se lo revive
+      // La pestaña se pone al día con la base de paso: lo que cargó otra persona aparece acá.
+      monthData[key] = fresco;
+      if(promoverEn(key, fresco, ahora)) await saveDayNow(key);
+      cambiados++;
     }
-    return dias.length;
+    return cambiados;
+  }
+
+  // Una pestaña escondida no se entera de lo que se carga desde otro lado. Al volver, si pasó
+  // un rato, se relee el mes de la base antes de que nadie pueda guardar encima. No se hace
+  // con un día abierto ni con un guardado en curso, para no tirar lo que se está escribiendo.
+  let ultimaLecturaMes = Date.now();
+  async function releerMesSiQuedoViejo(){
+    if(Date.now() - ultimaLecturaMes < 3 * 60 * 1000) return false;
+    if(pendingSave || $('dayOverlay').classList.contains('open')) return false;
+    ultimaLecturaMes = Date.now();
+    try{ await loadMonth(); renderCalendar(); return true; }
+    catch(e){ return false; }
   }
 
   function isEmptyEntry(entry){
@@ -13285,8 +13333,13 @@
       if(openDate && $('dayOverlay').classList.contains('open')) renderDayPanelItems(openDate);
     };
     setInterval(revisarProgramados, 60000);
-    document.addEventListener('visibilitychange', ()=>{
-      if(!document.hidden) revisarProgramados();
+    // Al volver a la pestaña, primero se relee el mes (si estuvo escondida más de unos
+    // minutos): un celular que se despierta con el calendario de hace dos días no tiene que
+    // mostrar ni guardar ese calendario.
+    document.addEventListener('visibilitychange', async ()=>{
+      if(document.hidden) return;
+      if(vistaActual === 'mes') await releerMesSiQuedoViejo();
+      revisarProgramados();
     });
   })();
 })();
