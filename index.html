@@ -4138,7 +4138,11 @@
       });
       let json = null;
       try{ json = await res.json(); }catch(e){ /* sin JSON: se reporta abajo */ }
-      if(!res.ok) throw new Error((json && json.error) || ('http ' + res.status));
+      if(!res.ok){
+        const err = new Error((json && json.error) || ('http ' + res.status));
+        err.status = res.status; err.respuesta = json;
+        throw err;
+      }
       return json;
     },
     async sesion(){ return this.llamar({ accion:'sesion' }); },
@@ -4148,7 +4152,13 @@
       if(!keys.length) return {};
       return (await this.llamar({ accion:'getMany', keys })).values || {};
     },
-    async set(key, value){ await this.llamar({ accion:'set', key, value }); },
+    // previo (opcional): huella de la versión sobre la que se trabajó, o null si se arrancó de
+    // un día vacío. Con eso el servidor no pisa lo que otra persona guardó mientras tanto.
+    async set(key, value, previo){
+      const cuerpo = { accion:'set', key, value };
+      if(previo !== undefined) cuerpo.previo = previo;
+      await this.llamar(cuerpo);
+    },
     async marcas(){ return (await this.llamar({ accion:'marcas' })).marcas || []; }
   };
 
@@ -4321,11 +4331,198 @@
       return localStorage.getItem('cc-cache:'+fullKey);
     });
   }
+  // ---------- versión de cada día ----------
+  // Cada día es una fila entera en la base, y antes ganaba el último que guardaba: una pestaña
+  // abierta desde hacía horas (o la compu de otra persona) guardaba su copia y borraba sin
+  // aviso lo que se había cargado después desde otro lado. Ahora se recuerda sobre qué
+  // versión de cada día se está trabajando (el texto tal como vino de la base o del cache) y
+  // el servidor solo acepta el guardado si sigue siendo esa. Si no, devuelve lo que hay y acá
+  // se juntan las dos versiones: lo que cambió cada uno queda, sin elegir a ciegas.
+  const basesDia = {}; // clave completa → texto sobre el que se trabaja (null = día vacío)
+  const esClaveDia = fk => /\d{4}-\d{2}-\d{2}$/.test(fk);
+  function fijarBase(key, texto){
+    basesDia[clientKey(key)] = (texto === undefined) ? null : texto;
+  }
+  async function huellaTexto(texto){
+    const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(texto));
+    return [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join('');
+  }
+  const igualesJSON = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+  // Junta una lista de posteos (feed o stories) por id. De cada posteo vale la versión del
+  // lado que lo cambió; si lo cambiaron los dos, gana el de esta pestaña, que es lo que la
+  // persona acaba de hacer. Lo nuevo de cualquiera de los dos lados se suma, y lo borrado acá
+  // se borra salvo que allá lo hayan cambiado mientras tanto.
+  function mezclarLista(base, local, remoto){
+    const porId = l => new Map((l || []).filter(x => x && x.id).map(x => [x.id, x]));
+    const B = porId(base), R = porId(remoto);
+    const out = [], vistos = new Set();
+    (local || []).forEach(it=>{
+      if(!it || !it.id){ out.push(it); return; }
+      vistos.add(it.id);
+      const b = B.get(it.id), r = R.get(it.id);
+      if(!b){ out.push(it); return; }               // lo agregó esta pestaña
+      if(igualesJSON(it, b)){ if(r) out.push(r); return; } // acá no se tocó: vale lo de allá (o se borró allá)
+      if(!r){ out.push(it); return; }               // allá se borró pero acá se cambió: no se pierde
+      // Lo cambiaron los dos: campo por campo, vale el de quien lo tocó (si fueron los dos, el de acá).
+      const junto = {};
+      new Set([...Object.keys(b), ...Object.keys(it), ...Object.keys(r)]).forEach(k=>{
+        const v = igualesJSON(it[k], b[k]) ? r[k] : it[k];
+        if(v !== undefined) junto[k] = v;
+      });
+      out.push(junto);
+    });
+    (remoto || []).forEach(r=>{
+      if(!r || !r.id || vistos.has(r.id)) return;
+      const b = B.get(r.id);
+      if(!b || !igualesJSON(r, b)) out.push(r);     // nuevo de allá, o borrado acá pero cambiado allá
+    });
+    return out;
+  }
+  function mezclarDia(base, local, remoto){
+    base = base || {}; local = local || {}; remoto = remoto || {};
+    const out = {};
+    new Set([...Object.keys(base), ...Object.keys(local), ...Object.keys(remoto)]).forEach(k=>{
+      if(k === 'feed' || k === 'stories'){ out[k] = mezclarLista(base[k], local[k], remoto[k]); return; }
+      const v = igualesJSON(local[k], base[k]) ? remoto[k] : local[k];
+      if(v !== undefined) out[k] = v;
+    });
+    return normalizeEntry(out);
+  }
+  // Pasa la versión junta al día que está en memoria sin cambiar los objetos de los posteos
+  // que siguen: las tarjetas abiertas los tienen agarrados y si se reemplazaran, lo que se
+  // escribiera en ellas iría a parar a un objeto que ya nadie guarda.
+  function aplicarEnLugar(destino, nuevo){
+    Object.keys(destino).forEach(k=>{ if(!(k in nuevo)) delete destino[k]; });
+    Object.keys(nuevo).forEach(k=>{
+      if((k === 'feed' || k === 'stories') && Array.isArray(nuevo[k])){
+        const viejos = new Map((destino[k] || []).filter(x => x && x.id).map(x => [x.id, x]));
+        destino[k] = nuevo[k].map(it=>{
+          const v = it && it.id && viejos.get(it.id);
+          if(!v) return it;
+          Object.keys(v).forEach(kk=>{ if(!(kk in it)) delete v[kk]; });
+          return Object.assign(v, it);
+        });
+      }else{
+        destino[k] = nuevo[k];
+      }
+    });
+  }
+  const parsearDia = t => { try{ return t ? normalizeEntry(JSON.parse(t)) : {feed:[], stories:[]}; }catch(e){ return null; } };
+
+  // ¿Se puede repintar el panel del día sin molestar? No mientras se está escribiendo en él:
+  // se perdería el cursor a mitad de palabra.
+  function panelDelDiaQuieto(){
+    const a = document.activeElement;
+    return !(a && $('dayOverlay').contains(a) && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName));
+  }
+
+  // Guarda un día con su versión. `value` se armó a partir de `baseDeValor` (la versión que
+  // había cuando se lo sacó de memoria). Si desde entonces la base cambió —porque se juntó
+  // con lo de otra persona, o porque salió otro guardado de este mismo día—, primero se
+  // junta acá para no deshacer eso. Si en el servidor hay otra cosa, se junta con lo que
+  // hay y se vuelve a mandar (hasta tres veces, por si siguen guardando a la vez).
+  async function guardarDiaConVersion(key, fullKey, value, baseDeValor){
+    let texto = value;
+    if(baseDeValor !== undefined && baseDeValor !== basesDia[fullKey]){
+      const b = parsearDia(baseDeValor), l = parsearDia(value), r = parsearDia(basesDia[fullKey]);
+      if(b && l && r) texto = JSON.stringify(mezclarDia(b, l, r));
+    }
+    for(let intento = 0; intento < 3; intento++){
+      const base = basesDia[fullKey];
+      const previo = base === null ? null : await huellaTexto(base);
+      try{
+        await Data.set(fullKey, texto, previo);
+        // Si mientras tanto se releyó el día de la base, queda esa lectura como versión de
+        // trabajo: el próximo guardado se junta contra ella en vez de pisarla.
+        if(basesDia[fullKey] === base) basesDia[fullKey] = texto;
+        if(texto !== value) cacheLocal(fullKey, texto);
+        return;
+      }catch(e){
+        if(e.status !== 409){
+          // Un error del servidor que no es un conflicto: se guarda como antes, sin versión.
+          // Esta protección no puede ser la razón por la que algo no se guarde.
+          if(e.status >= 500 && intento === 0){
+            console.warn('Guardado con versión falló, se guarda sin versión:', e.message);
+            await Data.set(fullKey, texto);
+            if(basesDia[fullKey] === base) basesDia[fullKey] = texto;
+            if(texto !== value) cacheLocal(fullKey, texto);
+            return;
+          }
+          throw e;
+        }
+        const remotoTexto = (e.respuesta && typeof e.respuesta.value === 'string') ? e.respuesta.value : null;
+        const remoto = parsearDia(remotoTexto), baseObj = parsearDia(base);
+        // Lo de esta pestaña es lo que hay en memoria ahora (trae también lo que se cambió
+        // después de armar este guardado); si el día ya no está cargado, lo que se iba a guardar.
+        const enMemoria = key ? monthData[key] : null;
+        const local = enMemoria ? JSON.parse(JSON.stringify(enMemoria)) : parsearDia(texto);
+        if(!remoto || !baseObj || !local) throw e;
+        const junto = mezclarDia(baseObj, local, remoto);
+        basesDia[fullKey] = remotoTexto;
+        texto = JSON.stringify(junto);
+        if(enMemoria){
+          aplicarEnLugar(enMemoria, junto);
+          renderCalendarPronto();
+          if(openDate === key && $('dayOverlay').classList.contains('open') && panelDelDiaQuieto()) renderDayPanelItems(key);
+        }
+        showToast('Alguien más había cambiado este día mientras lo tenías abierto: se juntaron sus cambios con los tuyos.');
+      }
+    }
+    throw new Error('El día cambió varias veces seguidas mientras se guardaba. Probá de nuevo.');
+  }
+
+  // Los guardados de un mismo día salen de a uno: si salieran a la vez, el segundo vería la
+  // base vieja y se tomaría por un cambio de otra persona.
+  const colaPorDia = {};
+  function enColaDelDia(fullKey, tarea){
+    const esta = (colaPorDia[fullKey] || Promise.resolve()).catch(()=>{}).then(tarea);
+    colaPorDia[fullKey] = esta;
+    esta.catch(()=>{}).then(()=>{ if(colaPorDia[fullKey] === esta) delete colaPorDia[fullKey]; });
+    return esta;
+  }
+
   // Writes: always cache locally immediately, then push to the database (throws on failure so callers can retry).
-  async function storageSet(key, value){
+  // baseDeValor: la versión del día de la que salió `value` (si se omite, la de ahora mismo).
+  async function storageSet(key, value, baseDeValor){
     const fullKey = clientKey(key);
     cacheLocal(fullKey, value);
+    if(esClaveDia(fullKey) && Object.prototype.hasOwnProperty.call(basesDia, fullKey)){
+      if(baseDeValor === undefined) baseDeValor = basesDia[fullKey];
+      await enColaDelDia(fullKey, ()=> guardarDiaConVersion(key, fullKey, value, baseDeValor));
+      return;
+    }
     await Data.set(fullKey, value);
+  }
+
+  // Para "Subir todo lo local a la base": un día guardado en este navegador puede ser una
+  // copia de hace semanas. No se lo sube encima de lo que hay: se suman los posteos que en la
+  // base no están y, de los que están en los dos lados, queda el de la base.
+  async function subirDiaSinPisar(fullKey, value){
+    for(let intento = 0; intento < 3; intento++){
+      const remotoTexto = await Data.get(fullKey);
+      if(remotoTexto === value) return;
+      let texto = value;
+      if(remotoTexto){
+        const local = parsearDia(value), remoto = parsearDia(remotoTexto);
+        if(!local || !remoto) return; // algo ilegible: mejor no tocar la base
+        const unido = { feed: remoto.feed.slice(), stories: remoto.stories.slice() };
+        ['feed','stories'].forEach(lista=>{
+          const ids = new Set(remoto[lista].map(x => x && x.id));
+          local[lista].forEach(it=>{ if(it && it.id && !ids.has(it.id)) unido[lista].push(it); });
+        });
+        if(unido.feed.length === remoto.feed.length && unido.stories.length === remoto.stories.length) return;
+        texto = JSON.stringify(normalizeEntry(unido));
+      }
+      try{
+        await Data.set(fullKey, texto, remotoTexto ? await huellaTexto(remotoTexto) : null);
+        cacheLocal(fullKey, texto);
+        return;
+      }catch(e){
+        if(e.status !== 409) throw e;
+      }
+    }
+    throw new Error('el día cambió mientras se subía');
   }
   // Non-namespaced versions, used only for the shared clients registry (admin panel),
   // which by design has to be visible regardless of which ?cliente= is in the URL.
@@ -4430,10 +4627,14 @@
     // Paint instantly from whatever's cached locally (from a previous visit), then
     // refresh from the database in the background — keeps the calendar from sitting
     // blank while the network round trip is in flight.
+    // De cada día se recuerda el texto exacto del que salió lo que queda en memoria: es la
+    // versión sobre la que se va a trabajar y la que el servidor tiene que seguir teniendo
+    // para aceptar el guardado (ver basesDia).
+    const origen = {};
     keys.forEach(k=>{
       const cached = localStorage.getItem('cc-cache:'+clientKey(k));
       if(cached){
-        try{ monthData[k] = normalizeEntry(JSON.parse(cached)); }catch(e){ /* skip corrupt cache entry */ }
+        try{ monthData[k] = normalizeEntry(JSON.parse(cached)); origen[k] = cached; }catch(e){ /* skip corrupt cache entry */ }
       }
     });
     renderCalendar();
@@ -4442,11 +4643,12 @@
       const results = await storageGetMany(keys);
       results.forEach((val, i)=>{
         if(val){
-          try{ monthData[keys[i]] = normalizeEntry(JSON.parse(val)); }catch(e){ /* skip corrupt entry */ }
+          try{ monthData[keys[i]] = normalizeEntry(JSON.parse(val)); origen[keys[i]] = val; }catch(e){ /* skip corrupt entry */ }
         }
       });
       ultimaLecturaMes = Date.now();
     }catch(e){ /* keep whatever was loaded */ }
+    keys.forEach(k => fijarBase(k, origen[k]));
     if(onProgress) onProgress(0.4);
     await loadAnotaciones(); // las marcas del mes (feriados, lanzamientos) viven aparte
     if(onProgress) onProgress(0.7);
@@ -4525,6 +4727,7 @@
       if(!fresco) continue; // en la base el día ya no existe: no se lo revive
       // La pestaña se pone al día con la base de paso: lo que cargó otra persona aparece acá.
       monthData[key] = fresco;
+      fijarBase(key, val);
       if(promoverEn(key, fresco, ahora)) await saveDayNow(key);
       cambiados++;
     }
@@ -4586,7 +4789,7 @@
   let saveAttempts = 0;
 
   function scheduleSaveDay(key){
-    pendingSave = { key, data: JSON.stringify(monthData[key] || {}) };
+    pendingSave = { key, data: JSON.stringify(monthData[key] || {}), base: basesDia[clientKey(key)] };
     saveAttempts = 0;
     setSaving('saving');
     clearTimeout(saveTimer);
@@ -4596,11 +4799,11 @@
   async function flushSave(){
     clearTimeout(saveTimer);
     if(!pendingSave) return;
-    const { key, data } = pendingSave; // keep pendingSave until it actually succeeds
+    const { key, data, base } = pendingSave; // keep pendingSave until it actually succeeds
     setSaving('saving');
     try{
-      await storageSet(key, data);
-      pendingSave = null;
+      await storageSet(key, data, base);
+      if(pendingSave && pendingSave.data === data) pendingSave = null;
       saveAttempts = 0;
       setSaving('saved');
       setTimeout(()=>setSaving('idle'), 900);
@@ -4967,12 +5170,13 @@
     claves.forEach(k=>{
       if(monthData[k]) return;
       const cache = localStorage.getItem('cc-cache:'+clientKey(k));
-      if(cache){ try{ monthData[k] = normalizeEntry(JSON.parse(cache)); }catch(e){} }
+      if(cache){ try{ monthData[k] = normalizeEntry(JSON.parse(cache)); fijarBase(k, cache); }catch(e){} }
     });
     try{
       const valores = await storageGetMany(claves);
       valores.forEach((val, i)=>{
-        if(val){ try{ monthData[claves[i]] = normalizeEntry(JSON.parse(val)); }catch(e){} }
+        if(val){ try{ monthData[claves[i]] = normalizeEntry(JSON.parse(val)); fijarBase(claves[i], val); }catch(e){} }
+        else if(!monthData[claves[i]]) fijarBase(claves[i], null);
       });
     }catch(e){ /* se queda con lo que haya en cache */ }
   }
@@ -12796,7 +13000,11 @@
     for(let i=0;i<keys.length;i++){
       $('resyncBtn').textContent = `Subiendo ${i+1}/${keys.length}…`;
       const value = localStorage.getItem(prefix+keys[i]);
-      try{ await Data.set(keys[i], value); ok++; }
+      try{
+        if(esClaveDia(keys[i])) await subirDiaSinPisar(keys[i], value);
+        else await Data.set(keys[i], value);
+        ok++;
+      }
       catch(e){ fail++; }
     }
     $('resyncBtn').textContent = '↑ Subir todo lo local a la base';

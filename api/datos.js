@@ -17,6 +17,10 @@ const {
   codigoAlAzar, leerClaves, pinAlAzar
 } = require('../lib/acceso');
 
+// Huella del texto guardado: el navegador calcula la misma (sha256 en hexadecimal sobre el
+// texto en UTF-8) para decir sobre qué versión de un día estuvo trabajando.
+const huella = (texto) => require('crypto').createHash('sha256').update(String(texto), 'utf8').digest('hex');
+
 module.exports = async (req, res) => {
   if (req.method !== 'POST') {
     res.setHeader('Allow', 'POST');
@@ -61,6 +65,49 @@ module.exports = async (req, res) => {
     if (accion === 'set') {
       if (!puedeAcceder(sesion, key)) return res.status(403).json({ error: 'Sin permiso para guardar ese dato.' });
       if (typeof value !== 'string') return res.status(400).json({ error: 'El valor tiene que ser texto.' });
+
+      // Guardado con versión: el navegador manda la huella (sha256) de la versión del día
+      // sobre la que estuvo trabajando, o null si arrancó de un día vacío. Si en la base hay
+      // otra cosa, alguien la cambió mientras tanto (otra pestaña, otra persona): no se pisa,
+      // se devuelve 409 con lo que hay para que el navegador junte las dos versiones.
+      // La escritura además va condicionada a la fila leída, así dos guardados casi
+      // simultáneos tampoco se pisan entre la lectura y la escritura.
+      if (Object.prototype.hasOwnProperty.call(req.body || {}, 'previo')) {
+        const previo = req.body.previo || null;
+        const filaDe = async () => {
+          const r0 = await fetch(`${KV()}?key=eq.${encodeURIComponent(key)}&select=value,updated_at`, {
+            headers: cabeceras(), cache: 'no-store'
+          });
+          if (!r0.ok) throw new Error('http ' + r0.status);
+          const filas = await r0.json();
+          return filas.length ? filas[0] : null;
+        };
+        const huellaDe = (fila) => (fila && fila.value != null) ? huella(fila.value) : null;
+        const actual = await filaDe();
+        const conflicto = (fila) => res.status(409).json({ error: 'conflicto', value: fila && fila.value != null ? fila.value : null });
+        if (huellaDe(actual) !== previo) return conflicto(actual);
+
+        const nuevo = { value, updated_at: new Date().toISOString() };
+        let r1;
+        if (actual) {
+          const filtro = actual.updated_at == null ? 'is.null' : 'eq.' + encodeURIComponent(actual.updated_at);
+          r1 = await fetch(`${KV()}?key=eq.${encodeURIComponent(key)}&updated_at=${filtro}`, {
+            method: 'PATCH', headers: cabeceras({ Prefer: 'return=representation' }),
+            body: JSON.stringify(nuevo), cache: 'no-store'
+          });
+        } else {
+          r1 = await fetch(KV(), {
+            method: 'POST', headers: cabeceras({ Prefer: 'resolution=ignore-duplicates,return=representation' }),
+            body: JSON.stringify(Object.assign({ key }, nuevo)), cache: 'no-store'
+          });
+        }
+        if (!r1.ok) throw new Error('http ' + r1.status + ' ' + (await r1.text()).slice(0, 200));
+        const escritas = await r1.json().catch(() => null);
+        // Cero filas escritas: alguien guardó justo entre la lectura y la escritura.
+        if (!Array.isArray(escritas) || !escritas.length) return conflicto(await filaDe());
+        return res.status(200).json({ ok: true });
+      }
+
       const r = await fetch(KV(), {
         method: 'POST',
         headers: cabeceras({ Prefer: 'resolution=merge-duplicates,return=minimal' }),
