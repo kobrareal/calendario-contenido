@@ -2156,6 +2156,14 @@
   .historia-avisos .estado a{color:inherit;text-decoration:underline;}
   .historia-avisos .estado.mal{color:rgb(var(--t-rojo));}
   .historia-avisos .estado.bien{color:rgb(var(--t-verde));}
+  .historia-avisos h3{display:flex;align-items:center;gap:6px;}
+  .ayuda-btn{background:none;border:0;padding:2px 4px;margin:0;color:var(--muted-2);font-size:14px;line-height:1;cursor:pointer;border-radius:6px;}
+  .ayuda-btn:hover, .ayuda-btn[aria-expanded="true"]{color:var(--accent-2);}
+  .ayuda-panel{margin-top:8px;padding:10px 12px;background:var(--surface-2);border:1px solid var(--border);border-radius:10px;font-size:12.5px;line-height:1.55;color:var(--text);}
+  .ayuda-panel ol{margin:6px 0 0;padding-left:20px;}
+  .ayuda-panel li{margin-bottom:3px;}
+  .ayuda-panel a{color:inherit;text-decoration:underline;}
+  .ayuda-panel .nota{margin-top:8px;color:var(--muted);font-size:12px;}
   #undoBtn,#redoBtn{--tinte:var(--t-azul);}
 
   /* Por familia de acción, en el resto de la app. */
@@ -2753,7 +2761,7 @@
   .save-dot.saved{background:var(--accent);color:var(--accent);}
 
   /* ---------- campos ---------- */
-  input[type=text], input[type=url], input[type=search], input[type=number], input[type=date],
+  input[type=text], input[type=url], input[type=search], input[type=number], input[type=date], input[type=password],
   textarea, select, .kit-input, .kit-textarea, .pub-colab, .rule-text-input, .copy-textarea{
     background-color:rgba(0,0,0,.28);border-color:rgba(255,255,255,.12);
   }
@@ -3328,8 +3336,21 @@
     </div>
     <div id="historyList" style="max-height:min(420px, 42vh);overflow-y:auto;"></div>
     <div class="historia-avisos">
-      <h3><i class="fa-solid fa-envelope" style="margin-right:6px;opacity:.8;"></i>Avisos por mail</h3>
+      <h3><i class="fa-solid fa-envelope" style="opacity:.8;"></i>Avisos por mail
+        <button type="button" class="ayuda-btn" id="avisosAyudaBtn" aria-expanded="false" aria-controls="avisosAyuda" title="¿Cómo hago para que me lleguen los mails?"><i class="fa-regular fa-circle-question"></i></button>
+      </h3>
       <p class="hint" style="margin:0;">Cuando un posteo no se pueda publicar en Instagram, llega un mail a estas direcciones (hasta 5, separadas por coma).</p>
+      <div class="ayuda-panel" id="avisosAyuda" hidden>
+        <strong>¿Cómo hago para que me lleguen los mails?</strong>
+        <ol>
+          <li>Escribí tu mail arriba y tocá <b>Guardar</b>.</li>
+          <li>Creá una cuenta gratis en <a href="https://resend.com/signup" target="_blank" rel="noopener">resend.com</a> con <b>ese mismo mail</b> (con Google es un clic). Resend es el servicio que manda los avisos.</li>
+          <li>En Resend entrá a <a href="https://resend.com/api-keys" target="_blank" rel="noopener">API Keys</a>, tocá <b>Create API key</b> y copiá la clave (empieza con <code>re_</code>).</li>
+          <li>Pegala acá en <b>Clave de Resend</b> y tocá <b>Conectar</b>. Se hace una sola vez por calendario.</li>
+          <li>Tocá <b>Mandar prueba</b>: en un minuto te llega un mail (si no aparece, fijate en spam).</li>
+        </ol>
+        <div class="nota">Listo eso, cada vez que un posteo programado no se pueda publicar, llega un mail con el posteo, el día, la hora y el motivo (se revisa cada 5 minutos). Con la cuenta gratis, Resend solo manda a la dirección con la que creaste la cuenta: para sumar otros mails hay que verificar un dominio en Resend → Domains.</div>
+      </div>
       <div class="fila">
         <input type="text" id="avisosMails" placeholder="tu@mail.com" autocomplete="off" spellcheck="false">
         <button type="button" class="btn small" id="avisosGuardarBtn">Guardar</button>
@@ -8340,7 +8361,8 @@
       ok: 'Instagram conectado. Lo programado se va a publicar solo.',
       cancelado: 'Se canceló la conexión con Instagram.',
       vencido: 'La conexión tardó demasiado. Probá de nuevo.',
-      error: 'Instagram no aceptó la conexión. Revisá que la cuenta sea profesional y evaluadora de la app.'
+      error: 'Instagram no aceptó la conexión. Revisá que la cuenta sea profesional y evaluadora de la app.',
+      'otra-cuenta': 'Entraste con otra cuenta de Instagram, no la de este calendario: no se cambió nada. Probá de nuevo con la cuenta correcta.'
     };
     setTimeout(()=> showToast(mensajes[resultado] || mensajes.error), 1500);
   })();
@@ -10737,7 +10759,11 @@
   // Última configuración leída del servidor. Los errores se pintan sobre ella (pintarAvisos(null, …))
   // para no borrar los mails que la persona está escribiendo ni esconder la fila de la clave.
   let cfgAvisos = { mails: [], servicio: true };
-  const linkExterno = (href, texto) => { const a = document.createElement('a'); a.href = href; a.target = '_blank'; a.rel = 'noopener'; a.textContent = texto; return a; };
+  function mostrarAyudaAvisos(abrir){
+    $('avisosAyuda').hidden = !abrir;
+    $('avisosAyudaBtn').setAttribute('aria-expanded', abrir ? 'true' : 'false');
+  }
+  $('avisosAyudaBtn').addEventListener('click', ()=> mostrarAyudaAvisos($('avisosAyuda').hidden));
   function pintarAvisos(cfg, mensaje){
     const estado = $('avisosEstado');
     if(cfg){
@@ -10752,14 +10778,9 @@
     estado.textContent = '';
     if(mensaje){ estado.textContent = mensaje.texto; if(mensaje.tipo) estado.classList.add(mensaje.tipo); return; }
     if(!cfg.servicio){
-      estado.append('Falta un paso para que salgan los mails: conectar Resend, el servicio gratis que los manda.');
-      const pasos = document.createElement('ol');
-      pasos.style.cssText = 'margin:6px 0 0;padding-left:20px;line-height:1.55;';
-      const paso = (...partes) => { const li = document.createElement('li'); li.append(...partes); pasos.appendChild(li); };
-      paso('Creá una cuenta en ', linkExterno('https://resend.com/signup', 'resend.com'), ' con el mismo mail que va a recibir los avisos (con Google es un clic).');
-      paso('Entrá a ', linkExterno('https://resend.com/api-keys', 'API Keys'), ', tocá "Create API key" y copiá la clave (empieza con re_).');
-      paso('Pegala en el campo de arriba y tocá Conectar. Después aparece "Mandar prueba".');
-      estado.appendChild(pasos);
+      // Sin clave, el paso a paso del (?) se abre solo: es lo único que falta para que salgan los mails.
+      estado.textContent = 'Falta conectar Resend, el servicio gratis que manda los mails. Seguí los pasos de arriba.';
+      mostrarAyudaAvisos(true);
       return;
     }
     const u = cfg.ultimoEnvio;
@@ -10891,6 +10912,10 @@
         }, true);
       }
       caja.appendChild(fila);
+      // El aviso guardado del permiso faltante decía "desde el calendario"; acá ya está el botón.
+      if(red === 'instagram' && d.conectada && est.aviso && datos.pidePermisoIG && /permiso de estad/i.test(problema)){
+        problema = 'Falta un permiso nuevo para leer las estadísticas. Tocá Reconectar, entrá con @' + (d.cuenta || 'la cuenta de este calendario') + ' y aceptá todos los permisos.';
+      }
       if(problema) linea(problema, 'mal');
     }
   }

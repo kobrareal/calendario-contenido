@@ -42,6 +42,10 @@ module.exports = async (req, res) => {
       params: { grant_type: 'ig_exchange_token', client_secret: APP_SECRET }, token: tokenCorto
     });
     const yo = await graph(GRAPH + '/me', { params: { fields: 'user_id,username' }, token: largo.access_token });
+    // Reconexión con otra cuenta que la que ya tenía la marca: no se toca nada.
+    if (datos.esperado && String(yo.user_id || yo.id) !== String(datos.esperado)) {
+      return volverA(res, datos.volver, 'otra-cuenta');
+    }
 
     await guardarJson(claveConexion(datos.marca), {
       token: largo.access_token,

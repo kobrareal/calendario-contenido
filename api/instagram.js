@@ -46,7 +46,12 @@ module.exports = async (req, res) => {
       // login no sirva de trampolín hacia otra página.
       const volver = String(cuerpo.volver || '/');
       const seguro = /^\/(?!\/)[^\s\\]*$/.test(volver) ? volver : '/';
-      const state = firmar({ marca, volver: seguro, t: Date.now() });
+      // Si la marca ya tiene una cuenta conectada, reconectar solo vale con esa misma cuenta:
+      // entrar por error con otra (la del vlog, la personal) haría publicar en el lugar equivocado.
+      // Para cambiar de cuenta a propósito se desconecta primero.
+      const previa = await leerJson(claveConexion(marca), null);
+      const esperado = previa && previa.cuentaId ? String(previa.cuentaId) : '';
+      const state = firmar(Object.assign({ marca, volver: seguro, t: Date.now() }, esperado ? { esperado } : {}));
       const url = 'https://www.instagram.com/oauth/authorize?' + new URLSearchParams({
         enable_fb_login: '0',
         // Pide elegir la cuenta siempre: con una sesión de Instagram ya abierta en el
