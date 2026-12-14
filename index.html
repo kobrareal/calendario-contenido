@@ -3341,6 +3341,11 @@
       </div>
       <div class="estado" id="avisosEstado"></div>
     </div>
+    <div class="historia-avisos">
+      <h3><i class="fa-solid fa-chart-line" style="margin-right:6px;opacity:.8;"></i>Métricas</h3>
+      <p class="hint" style="margin:0;">Los números de cada posteo y de la cuenta se toman solos, directo de cada red (sin Metricool). Cada red se conecta una vez.</p>
+      <div id="metricasRedes"></div>
+    </div>
     <div class="modal-close-row" style="margin-top:12px;">
       <button class="btn primary" id="closeHistoryModal" title="Cerrar">Cerrar</button>
     </div>
@@ -10804,10 +10809,94 @@
     $('historyCount').textContent = '';
     $('historyModal').classList.add('open');
     cargarAvisos();
+    cargarMetricas();
     try{ await cargarHistoria(); renderHistoria(); }
     catch(e){ $('historyList').innerHTML = ''; const x = document.createElement('div'); x.className = 'ideas-empty'; x.textContent = 'No se pudo cargar la historia: ' + e.message; $('historyList').appendChild(x); }
   });
   $('closeHistoryModal').addEventListener('click', ()=>{ $('historyModal').classList.remove('open'); });
+
+  // ---------- métricas (api/metricas.js) ----------
+  // Estado de la toma de cada red y la conexión de YouTube y TikTok. Instagram se conecta desde
+  // las tarjetas, como siempre; acá solo se ofrece reconectar cuando le falta un permiso.
+  async function llamarMetricas(cuerpo){
+    const res = await fetch('/api/metricas', {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify(Object.assign({ token: TOKEN, cliente: CLIENT_ID }, cuerpo)), cache:'no-store'
+    });
+    const json = await res.json().catch(()=> null);
+    if(!res.ok) throw new Error((json && json.error) || 'error ' + res.status);
+    return json;
+  }
+  async function conectarRed(red){
+    try{
+      const aca = new URL(location.href);
+      aca.searchParams.delete(red);
+      const { url } = await llamarMetricas({ accion:'conectar', red, volver: aca.pathname + aca.search });
+      location.href = url;
+    }catch(e){ showToast('No se pudo iniciar la conexión: ' + e.message); }
+  }
+  async function cargarMetricas(){
+    const caja = $('metricasRedes');
+    caja.innerHTML = '';
+    const linea = (texto, clase)=>{ const d = document.createElement('div'); d.className = 'estado' + (clase ? ' ' + clase : ''); d.textContent = texto; caja.appendChild(d); return d; };
+    const cargando = linea('Revisando…');
+    let datos;
+    try{
+      const hoy = new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 10);
+      datos = await llamarMetricas({ accion:'leer', desde: hoy, hasta: hoy });
+    }catch(e){ cargando.textContent = 'No se pudieron leer las métricas: ' + e.message; cargando.classList.add('mal'); return; }
+    cargando.remove();
+    for(const [red, nombre, icono] of [['instagram','Instagram','fa-instagram'], ['youtube','YouTube','fa-youtube'], ['tiktok','TikTok','fa-tiktok']]){
+      const d = (datos.redes || {})[red] || {};
+      const est = d.estado || {};
+      const fila = document.createElement('div'); fila.className = 'fila';
+      const txt = document.createElement('span'); txt.style.cssText = 'flex:1;min-width:200px;font-size:13px;';
+      const ico = document.createElement('i'); ico.className = 'fa-brands ' + icono; ico.style.cssText = 'margin-right:6px;opacity:.8;';
+      txt.appendChild(ico);
+      let problema = est.aviso || est.error || '';
+      if(d.conectada){
+        txt.append(nombre + ': ');
+        const quien = document.createElement('strong'); quien.textContent = d.cuenta || 'conectada'; txt.appendChild(quien);
+        txt.append(problema ? '' : (d.historiaCompleta ? ' · al día' : ' · trayendo la historia…'));
+      }else if(d.faltaConfigurar){
+        txt.append(nombre + ': falta configurar el servidor (claves en Vercel).');
+      }else{
+        txt.append(nombre + ': sin conectar.');
+      }
+      fila.appendChild(txt);
+      const boton = (texto, fn, fantasma)=>{ const b = document.createElement('button'); b.type = 'button'; b.className = 'btn small' + (fantasma ? ' ghost' : ''); b.textContent = texto; b.addEventListener('click', fn); fila.appendChild(b); };
+      if(red === 'instagram'){
+        if(d.conectada && est.aviso && datos.pidePermisoIG) boton('Reconectar', conectarInstagram);
+      }else if(!d.faltaConfigurar){
+        if(!d.conectada) boton('Conectar ' + nombre, ()=> conectarRed(red));
+        else boton('Desconectar', async ()=>{
+          if(!confirm('¿Desconectar ' + nombre + '? Se dejan de tomar sus métricas (lo ya guardado queda).')) return;
+          try{ await llamarMetricas({ accion:'desconectar', red }); cargarMetricas(); }
+          catch(e){ showToast('No se pudo desconectar: ' + e.message); }
+        }, true);
+      }
+      caja.appendChild(fila);
+      if(problema) linea(problema, 'mal');
+    }
+  }
+  // Google y TikTok devuelven a la persona acá con ?youtube= o ?tiktok= (ok|cancelado|error|vencido|sin-canal).
+  (function(){
+    const aca = new URL(location.href);
+    for(const [red, nombre] of [['youtube','YouTube'], ['tiktok','TikTok'], ['conexion','La red']]){
+      const resultado = aca.searchParams.get(red);
+      if(!resultado) continue;
+      aca.searchParams.delete(red);
+      history.replaceState(null, '', aca.pathname + aca.search + aca.hash);
+      const mensajes = {
+        ok: nombre + ' conectado. Las métricas se empiezan a tomar en unos minutos.',
+        cancelado: 'Se canceló la conexión con ' + nombre + '.',
+        vencido: 'La conexión tardó demasiado. Probá de nuevo.',
+        'sin-canal': 'Esa cuenta de Google no tiene canal de YouTube: elegí la del canal.',
+        error: nombre + ' no aceptó la conexión. Probá de nuevo.'
+      };
+      setTimeout(()=> showToast(mensajes[resultado] || mensajes.error), 1500);
+    }
+  })();
 
 
   // ---------- asistente de contenido ----------

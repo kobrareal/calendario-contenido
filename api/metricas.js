@@ -17,7 +17,7 @@
 const crypto = require('crypto');
 const { resolverToken, leerRegistro, leerClaves } = require('../lib/acceso');
 const {
-  marcaDe, guardarJson, borrarClave, firmar, verificar, APP_SECRET, leerJson, claveRegistro, prefijoDatos
+  marcaDe, guardarJson, borrarClave, firmar, verificar, APP_SECRET, leerJson, claveRegistro, prefijoDatos, PERMISOS
 } = require('../lib/instagram');
 const M = require('../lib/metricas');
 
@@ -162,7 +162,11 @@ module.exports = async (req, res) => {
       const desde = DIA_RE.test(cuerpo.desde || '') ? cuerpo.desde : M.diaLocal(Date.now() - 30 * 86400000);
       if (desde > hasta) return res.status(400).json({ error: '"desde" es posterior a "hasta".' });
       if (cuerpo.accion === 'agenda') return res.status(200).json({ marca, desde, hasta, posteos: await agenda(marca, desde, hasta) });
-      return res.status(200).json({ marca, desde, hasta, redes: await M.leerMetricas(marca, desde, hasta) });
+      return res.status(200).json({
+        marca, desde, hasta, redes: await M.leerMetricas(marca, desde, hasta),
+        // Si la conexión de Instagram ya pide el permiso de estadísticas, reconectar lo arregla.
+        pidePermisoIG: PERMISOS.includes('instagram_business_manage_insights')
+      });
     }
 
     if (cuerpo.accion === 'conectar') {
