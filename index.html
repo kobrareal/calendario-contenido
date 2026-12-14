@@ -10734,17 +10734,32 @@
 
   // ---------- avisos por mail ----------
   const llamarAvisos = (cuerpo) => Data.llamar(Object.assign({ cliente: CLIENT_ID }, cuerpo));
+  // Última configuración leída del servidor. Los errores se pintan sobre ella (pintarAvisos(null, …))
+  // para no borrar los mails que la persona está escribiendo ni esconder la fila de la clave.
+  let cfgAvisos = { mails: [], servicio: true };
+  const linkExterno = (href, texto) => { const a = document.createElement('a'); a.href = href; a.target = '_blank'; a.rel = 'noopener'; a.textContent = texto; return a; };
   function pintarAvisos(cfg, mensaje){
     const estado = $('avisosEstado');
+    if(cfg){
+      cfgAvisos = cfg;
+      if(document.activeElement !== $('avisosMails')) $('avisosMails').value = (cfg.mails || []).join(', ');
+    }
+    cfg = cfgAvisos;
     estado.className = 'estado';
-    if(document.activeElement !== $('avisosMails')) $('avisosMails').value = (cfg.mails || []).join(', ');
     $('avisosServicioFila').style.display = cfg.servicio ? 'none' : 'flex';
+    // Sin la clave no hay nada que probar: el botón vuelve cuando el servicio queda conectado.
+    $('avisosProbarBtn').style.display = cfg.servicio ? '' : 'none';
     estado.textContent = '';
     if(mensaje){ estado.textContent = mensaje.texto; if(mensaje.tipo) estado.classList.add(mensaje.tipo); return; }
     if(!cfg.servicio){
-      estado.append('Falta conectar el servicio que manda los mails. Creá una cuenta gratis en ');
-      const a = document.createElement('a'); a.href = 'https://resend.com/api-keys'; a.target = '_blank'; a.rel = 'noopener'; a.textContent = 'resend.com';
-      estado.append(a, ' con el mismo mail que querés recibir, creá una "API key" y pegala acá arriba. Queda guardada en el servidor y no se vuelve a mostrar.');
+      estado.append('Falta un paso para que salgan los mails: conectar Resend, el servicio gratis que los manda.');
+      const pasos = document.createElement('ol');
+      pasos.style.cssText = 'margin:6px 0 0;padding-left:20px;line-height:1.55;';
+      const paso = (...partes) => { const li = document.createElement('li'); li.append(...partes); pasos.appendChild(li); };
+      paso('Creá una cuenta en ', linkExterno('https://resend.com/signup', 'resend.com'), ' con el mismo mail que va a recibir los avisos (con Google es un clic).');
+      paso('Entrá a ', linkExterno('https://resend.com/api-keys', 'API Keys'), ', tocá "Create API key" y copiá la clave (empieza con re_).');
+      paso('Pegala en el campo de arriba y tocá Conectar. Después aparece "Mandar prueba".');
+      estado.appendChild(pasos);
       return;
     }
     const u = cfg.ultimoEnvio;
@@ -10758,7 +10773,7 @@
   }
   async function cargarAvisos(){
     try{ pintarAvisos(await llamarAvisos({ accion:'avisos' })); }
-    catch(e){ pintarAvisos({ mails:[], servicio:true }, { texto:'No se pudo leer la configuración de avisos: ' + e.message, tipo:'mal' }); }
+    catch(e){ pintarAvisos(null, { texto:'No se pudo leer la configuración de avisos: ' + e.message, tipo:'mal' }); }
   }
   async function conBoton(btn, enCurso, tarea){
     const antes = btn.textContent;
@@ -10771,7 +10786,7 @@
       const cfg = await llamarAvisos({ accion:'avisosGuardar', mails: $('avisosMails').value });
       $('avisosMails').blur();
       pintarAvisos(cfg, cfg.mails.length ? (cfg.servicio ? { texto:'Guardado. Los avisos van a llegar a ' + cfg.mails.join(', ') + '.', tipo:'bien' } : null) : { texto:'Guardado: sin mails, no se manda ningún aviso.' });
-    }catch(e){ pintarAvisos({ mails:[], servicio:true }, { texto: e.message, tipo:'mal' }); }
+    }catch(e){ pintarAvisos(null, { texto: e.message, tipo:'mal' }); }
   }));
   $('avisosProbarBtn').addEventListener('click', ()=> conBoton($('avisosProbarBtn'), 'Mandando…', async ()=>{
     try{
@@ -10780,7 +10795,7 @@
       const cfg = await llamarAvisos({ accion:'avisosProbar' });
       const u = cfg.ultimoEnvio || {};
       pintarAvisos(cfg, u.ok ? { texto:'Listo: mandé un mail de prueba a ' + cfg.mails.join(', ') + '. Si no aparece, fijate en spam.', tipo:'bien' } : { texto:'No se pudo mandar: ' + (u.error || 'error'), tipo:'mal' });
-    }catch(e){ pintarAvisos({ mails:[], servicio:true }, { texto: e.message, tipo:'mal' }); }
+    }catch(e){ pintarAvisos(null, { texto: e.message, tipo:'mal' }); }
   }));
   $('avisosClaveBtn').addEventListener('click', ()=> conBoton($('avisosClaveBtn'), 'Conectando…', async ()=>{
     const clave = $('avisosClave').value.trim();
