@@ -2127,6 +2127,35 @@
   #ideasBtn{--tinte:var(--t-verde);}
   #clientsBtn,#settingsBtn,#notifBtn{--tinte:var(--t-ambar);}
   #trashBtn{--tinte:var(--t-rojo);}
+  #historyBtn{--tinte:var(--t-azul);}
+
+  /* ---------- historia ---------- */
+  .historia-barra{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:4px 0 12px;}
+  .historia-autor{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--muted-2);}
+  .historia-autor input{width:150px;border:1px solid var(--border);border-radius:8px;padding:6px 9px;color:var(--text);font-size:12.5px;}
+  .historia-dia{font-size:11px;font-family:'IBM Plex Mono',monospace;color:var(--muted-2);text-transform:uppercase;letter-spacing:.06em;margin:14px 0 6px;}
+  .historia-dia:first-child{margin-top:0;}
+  .historia-fila{display:flex;align-items:flex-start;gap:10px;padding:9px 11px;margin-bottom:6px;background:var(--surface-2);border:1px solid var(--border);border-radius:10px;}
+  .historia-fila > i{width:16px;text-align:center;margin-top:3px;font-size:12px;color:rgb(var(--tinte, var(--t-azul)));}
+  .historia-fila.agrego, .historia-fila.publicado{--tinte:var(--t-verde);}
+  .historia-fila.borro, .historia-fila.error{--tinte:var(--t-rojo);}
+  .historia-fila.movio{--tinte:var(--t-violeta);}
+  .historia-fila.error{border-color:rgba(var(--t-rojo),.45);}
+  .historia-fila .info{flex:1;min-width:0;}
+  .historia-fila .txt{font-size:13px;line-height:1.45;}
+  .historia-fila .txt b{font-weight:600;}
+  .historia-fila .detalle{font-size:12px;color:var(--muted);margin-top:3px;line-height:1.45;word-break:break-word;}
+  .historia-fila .meta{font-size:11px;color:var(--muted-2);font-family:'IBM Plex Mono',monospace;margin-top:4px;}
+  .historia-fila .meta a{color:inherit;}
+  .historia-fila .btn{flex-shrink:0;}
+  .historia-avisos{margin-top:14px;padding-top:12px;border-top:1px solid var(--border);}
+  .historia-avisos h3{font-size:14px;font-weight:600;margin:0 0 4px;}
+  .historia-avisos .fila{display:flex;gap:8px;align-items:center;margin-top:8px;flex-wrap:wrap;}
+  .historia-avisos .fila input{flex:1;min-width:200px;border:1px solid var(--border);border-radius:8px;padding:7px 10px;color:var(--text);font-size:13px;}
+  .historia-avisos .estado{font-size:12px;margin-top:8px;color:var(--muted);line-height:1.5;}
+  .historia-avisos .estado a{color:inherit;text-decoration:underline;}
+  .historia-avisos .estado.mal{color:rgb(var(--t-rojo));}
+  .historia-avisos .estado.bien{color:rgb(var(--t-verde));}
   #undoBtn,#redoBtn{--tinte:var(--t-azul);}
 
   /* Por familia de acción, en el resto de la app. */
@@ -2825,6 +2854,7 @@
       <button class="btn ghost icon-only" id="exportBtn" title="Exportar mes como imagen"><i class="fa-solid fa-download"></i><span class="label">Descargar el mes como imagen</span></button>
       <button class="btn ghost icon-only" id="agenteBtn" title="Asistente: analiza tu mes, da consejos y propone contenido"><i class="fa-solid fa-wand-magic-sparkles"></i><span class="label">Asistente de contenido</span></button>
       <button class="btn ghost icon-only admin-only" id="trashBtn" title="Papelera: lo eliminado en los últimos 7 días"><i class="fa-solid fa-trash-can"></i><span class="label">Papelera: lo borrado en 7 días</span></button>
+      <button class="btn ghost icon-only admin-only" id="historyBtn" title="Historia: quién agregó, cambió o borró cada posteo, y qué salió en Instagram"><i class="fa-solid fa-clock-rotate-left"></i><span class="label">Historia de cambios</span></button>
       <button class="btn ghost icon-only admin-only" id="ideasBtn" title="Ideas de contenido para más adelante"><i class="fa-solid fa-lightbulb"></i><span class="label">Ideas guardadas para más adelante</span></button>
       <button class="btn ghost icon-only" id="kitBtn" title="Kit de marca: logos, colores y elementos gráficos"><i class="fa-solid fa-palette"></i><span class="label">Kit de marca: logos y colores</span></button>
       <button class="btn ghost icon-only admin-only solo-admin" id="clientsBtn" title="Panel de marcas"><i class="fa-solid fa-users"></i><span class="label">Marcas y sus links de acceso</span></button>
@@ -3279,6 +3309,40 @@
     <div id="trashList" style="max-height:420px;overflow-y:auto;"></div>
     <div class="modal-close-row" style="margin-top:12px;">
       <button class="btn primary" id="closeTrashModal" title="Cerrar">Cerrar</button>
+    </div>
+  </div>
+</div>
+
+<!-- HISTORIA -->
+<div class="modal-back" id="historyModal">
+  <div class="modal" style="width:680px;">
+    <h2>Historia <span class="mono" id="historyCount" style="font-size:12px;color:var(--muted-2);font-weight:400;"></span></h2>
+    <p class="hint">Todo lo que se agrega, cambia, mueve o borra en este calendario —desde cualquier compu o celular— y lo que el publicador sube o no puede subir a Instagram. Quedan los últimos 30 días.</p>
+    <div class="historia-barra">
+      <label class="historia-autor" title="Así se sabe quién hizo cada cambio. Se guarda en este navegador.">Tu nombre en este dispositivo <input type="text" id="historyAutor" maxlength="40" placeholder="Ej: Ramiro" autocomplete="off"></label>
+      <div class="view-toggle" role="group" aria-label="Filtrar la historia" id="historyFiltros">
+        <button type="button" class="view-opt active" data-filtro="todo">Todo</button>
+        <button type="button" class="view-opt" data-filtro="borrados">Borrados</button>
+        <button type="button" class="view-opt" data-filtro="instagram">Instagram</button>
+      </div>
+    </div>
+    <div id="historyList" style="max-height:min(420px, 42vh);overflow-y:auto;"></div>
+    <div class="historia-avisos">
+      <h3><i class="fa-solid fa-envelope" style="margin-right:6px;opacity:.8;"></i>Avisos por mail</h3>
+      <p class="hint" style="margin:0;">Cuando un posteo no se pueda publicar en Instagram, llega un mail a estas direcciones (hasta 5, separadas por coma).</p>
+      <div class="fila">
+        <input type="text" id="avisosMails" placeholder="tu@mail.com" autocomplete="off" spellcheck="false">
+        <button type="button" class="btn small" id="avisosGuardarBtn">Guardar</button>
+        <button type="button" class="btn ghost small" id="avisosProbarBtn" title="Manda un mail de prueba a las direcciones guardadas">Mandar prueba</button>
+      </div>
+      <div class="fila" id="avisosServicioFila" style="display:none;">
+        <input type="password" id="avisosClave" placeholder="Clave de Resend (empieza con re_)" autocomplete="new-password" spellcheck="false">
+        <button type="button" class="btn small" id="avisosClaveBtn">Conectar</button>
+      </div>
+      <div class="estado" id="avisosEstado"></div>
+    </div>
+    <div class="modal-close-row" style="margin-top:12px;">
+      <button class="btn primary" id="closeHistoryModal" title="Cerrar">Cerrar</button>
     </div>
   </div>
 </div>
@@ -4157,6 +4221,8 @@
     async set(key, value, previo){
       const cuerpo = { accion:'set', key, value };
       if(previo !== undefined) cuerpo.previo = previo;
+      // Quién guarda, para la historia: el nombre que la persona puso en este dispositivo.
+      try{ const autor = (localStorage.getItem('cc-autor') || '').trim(); if(autor) cuerpo.autor = autor; }catch(e){}
       await this.llamar(cuerpo);
     },
     async marcas(){ return (await this.llamar({ accion:'marcas' })).marcas || []; }
@@ -10500,6 +10566,248 @@
     $('trashModal').classList.add('open');
   });
   $('closeTrashModal').addEventListener('click', ()=>{ $('trashModal').classList.remove('open'); });
+
+  // ---------- historia ----------
+  // La arma el servidor (lib/historia.js) comparando cada día guardado con lo que había, y el
+  // publicador suma lo que salió o falló en Instagram. Acá solo se lee y se muestra: una fila
+  // por día en que pasaron cosas, '<marca>:historia:AAAA-MM-DD'.
+  const DIAS_HISTORIA = 31;
+  let historiaEntradas = [];
+  let historiaFiltro = 'todo';
+  const CAMPO_HISTORIA = {
+    title:'título', time:'hora', status:'estado', approval:'aprobación', kind:'formato',
+    programar:'publicar automáticamente', hideFromPreview:'mostrar en el feed',
+    text:'copy', script:'guion', context:'contexto', clientNote:'nota',
+    media:'archivos', portada:'portada', angles:'ángulos', colaboradores:'colaboradores', prueba:'prueba'
+  };
+  const ESTADO_HISTORIA = { pendiente:'Pendiente', 'por-grabar':'Por grabar', grabado:'Grabado', editando:'Editando', listo:'Listo', programado:'Programado', publicado:'Publicado' };
+  const APROBACION_HISTORIA = { 'sin-revisar':'Sin revisar', aprobado:'Aprobado', cambios:'Pidió cambios' };
+  const KIND_HISTORIA = { reel:'el reel', carrusel:'el carrusel', imagen:'el post', story:'la story' };
+
+  function autorLocal(){ try{ return localStorage.getItem('cc-autor') || ''; }catch(e){ return ''; } }
+  function fechaHistoria(dia){
+    if(!dia) return '';
+    const [y,m,d] = dia.split('-').map(Number);
+    return ['dom','lun','mar','mié','jue','vie','sáb'][new Date(y, m-1, d).getDay()] + ' ' + d + '/' + m;
+  }
+  function valorHistoria(campo, v){
+    if(campo === 'status') return ESTADO_HISTORIA[v] || v || '—';
+    if(campo === 'approval') return APROBACION_HISTORIA[v] || v || '—';
+    if(campo === 'kind') return etiquetaKind(v);
+    if(campo === 'programar' || campo === 'hideFromPreview' || campo === 'portada') return v ? 'sí' : 'no';
+    if(v === '' || v === null || v === undefined) return '(vacío)';
+    return String(v);
+  }
+  function quienHistoria(q){
+    if(!q) return 'Alguien';
+    if(q.sistema) return q.sistema;
+    return q.autor || q.disp || q.sesion || 'Alguien';
+  }
+
+  async function cargarHistoria(){
+    const claves = [];
+    const hoy = new Date();
+    for(let i = 0; i < DIAS_HISTORIA; i++){
+      const d = new Date(hoy.getFullYear(), hoy.getMonth(), hoy.getDate() - i);
+      claves.push(clientKey('historia:' + dateKey(d.getFullYear(), d.getMonth(), d.getDate())));
+    }
+    const valores = await Data.getMany(claves);
+    const todas = [];
+    Object.values(valores).forEach(v=>{ try{ (JSON.parse(v) || []).forEach(e => todas.push(e)); }catch(e){} });
+    todas.sort((a, b)=> String(b.t || '').localeCompare(String(a.t || '')));
+    historiaEntradas = todas;
+  }
+
+  function filaHistoria(e){
+    const fila = document.createElement('div');
+    fila.className = 'historia-fila ' + (e.acc || '');
+    const icono = document.createElement('i');
+    icono.className = 'fa-solid ' + ({ agrego:'fa-plus', cambio:'fa-pen', borro:'fa-trash-can', movio:'fa-arrow-right-arrow-left', publicado:'fa-circle-check', error:'fa-triangle-exclamation' }[e.acc] || 'fa-circle');
+    fila.appendChild(icono);
+
+    const info = document.createElement('div');
+    info.className = 'info';
+    const txt = document.createElement('div');
+    txt.className = 'txt';
+    // Se arma con nodos de texto: el título viene de lo que escribió alguien.
+    const b = t => { const x = document.createElement('b'); x.textContent = t; return x; };
+    const q = quienHistoria(e.quien);
+    const que = KIND_HISTORIA[e.kind] || 'el posteo';
+    const titulo = '«' + (e.titulo || 'sin título') + '»';
+    const cuando = fechaHistoria(e.dia) + (e.hora ? ' ' + e.hora : '');
+    const partes = {
+      agrego:    [b(q), ` agregó ${que} `, b(titulo), e.dia ? ` al ${cuando}` : ''],
+      cambio:    [b(q), ` cambió ${que} `, b(titulo), e.dia ? ` (${cuando})` : ''],
+      borro:     [b(q), ` borró ${que} `, b(titulo), e.dia ? ` del ${fechaHistoria(e.dia)}` : ''],
+      movio:     [b(q), ` movió ${que} `, b(titulo), ` del ${fechaHistoria(e.desde)} al ${cuando}`],
+      publicado: ['Salió en Instagram ' + que + ' ', b(titulo), e.dia ? ` (${cuando})` : ''],
+      error:     ['No se pudo publicar ' + que + ' ', b(titulo), e.dia ? ` (${cuando})` : '']
+    }[e.acc] || [b(q), ' ', e.acc || ''];
+    partes.forEach(p => txt.append(p));
+    info.appendChild(txt);
+
+    let detalle = '';
+    if(e.acc === 'cambio' && Array.isArray(e.cambios)){
+      detalle = e.cambios.map(c => {
+        const nombre = CAMPO_HISTORIA[c.campo] || c.campo;
+        return ('de' in c) ? `${nombre}: ${valorHistoria(c.campo, c.de)} → ${valorHistoria(c.campo, c.a)}` : nombre;
+      }).join(' · ');
+    }
+    if(e.acc === 'error') detalle = e.error || '';
+    if(detalle){
+      const d = document.createElement('div');
+      d.className = 'detalle';
+      d.textContent = detalle;
+      info.appendChild(d);
+    }
+
+    const meta = document.createElement('div');
+    meta.className = 'meta';
+    const hora = e.t ? new Date(e.t).toLocaleTimeString('es-AR', { hour:'2-digit', minute:'2-digit', hour12:false }) : '';
+    const dondeFue = e.quien && !e.quien.sistema
+      ? [e.quien.autor ? e.quien.disp : '', e.quien.sesion].filter(Boolean).join(' · ')
+      : '';
+    meta.textContent = [hora, dondeFue].filter(Boolean).join(' · ');
+    if(e.acc === 'publicado' && e.permalink && /^https:\/\/(www\.)?instagram\.com\//.test(e.permalink)){
+      const a = document.createElement('a');
+      a.href = e.permalink; a.target = '_blank'; a.rel = 'noopener'; a.textContent = 'ver en Instagram';
+      meta.append(meta.textContent ? ' · ' : '', a);
+    }
+    info.appendChild(meta);
+    fila.appendChild(info);
+
+    if(e.dia && e.acc !== 'borro'){
+      const ir = document.createElement('button');
+      ir.type = 'button'; ir.className = 'btn ghost small'; ir.textContent = 'Ver día';
+      ir.title = 'Abrir el ' + fechaHistoria(e.dia) + ' en el calendario';
+      ir.addEventListener('click', async ()=>{
+        const [y, m] = e.dia.split('-').map(Number);
+        await flushSave();
+        viewYear = y; viewMonth = m - 1;
+        $('historyModal').classList.remove('open');
+        await loadMonth();
+        renderCalendar();
+        openDayPanel(e.dia);
+      });
+      fila.appendChild(ir);
+    }
+    return fila;
+  }
+
+  function renderHistoria(){
+    const cont = $('historyList');
+    cont.innerHTML = '';
+    const lista = historiaEntradas.filter(e =>
+      historiaFiltro === 'borrados' ? e.acc === 'borro'
+      : historiaFiltro === 'instagram' ? (e.acc === 'publicado' || e.acc === 'error')
+      : true);
+    $('historyCount').textContent = lista.length ? `${lista.length} movimiento${lista.length === 1 ? '' : 's'}` : '';
+    if(!lista.length){
+      cont.innerHTML = '<div class="ideas-empty">' + (historiaEntradas.length
+        ? 'Nada de esto en los últimos 30 días.'
+        : 'Todavía no hay movimientos. Desde ahora, cada cambio en el calendario va a quedar anotado acá.') + '</div>';
+      return;
+    }
+    const hoyK = dateKey(today.getFullYear(), today.getMonth(), today.getDate());
+    const ayer = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1);
+    const ayerK = dateKey(ayer.getFullYear(), ayer.getMonth(), ayer.getDate());
+    let grupo = '';
+    lista.forEach(e=>{
+      const f = e.t ? new Date(e.t) : null;
+      const k = f ? dateKey(f.getFullYear(), f.getMonth(), f.getDate()) : '';
+      if(k !== grupo){
+        grupo = k;
+        const h = document.createElement('div');
+        h.className = 'historia-dia';
+        h.textContent = k === hoyK ? 'Hoy' : k === ayerK ? 'Ayer' : fechaHistoria(k);
+        cont.appendChild(h);
+      }
+      cont.appendChild(filaHistoria(e));
+    });
+  }
+
+  // ---------- avisos por mail ----------
+  const llamarAvisos = (cuerpo) => Data.llamar(Object.assign({ cliente: CLIENT_ID }, cuerpo));
+  function pintarAvisos(cfg, mensaje){
+    const estado = $('avisosEstado');
+    estado.className = 'estado';
+    if(document.activeElement !== $('avisosMails')) $('avisosMails').value = (cfg.mails || []).join(', ');
+    $('avisosServicioFila').style.display = cfg.servicio ? 'none' : 'flex';
+    estado.textContent = '';
+    if(mensaje){ estado.textContent = mensaje.texto; if(mensaje.tipo) estado.classList.add(mensaje.tipo); return; }
+    if(!cfg.servicio){
+      estado.append('Falta conectar el servicio que manda los mails. Creá una cuenta gratis en ');
+      const a = document.createElement('a'); a.href = 'https://resend.com/api-keys'; a.target = '_blank'; a.rel = 'noopener'; a.textContent = 'resend.com';
+      estado.append(a, ' con el mismo mail que querés recibir, creá una "API key" y pegala acá arriba. Queda guardada en el servidor y no se vuelve a mostrar.');
+      return;
+    }
+    const u = cfg.ultimoEnvio;
+    if(u && !u.ok){ estado.textContent = 'El último envío falló: ' + u.error; estado.classList.add('mal'); return; }
+    if(!(cfg.mails || []).length){ estado.textContent = 'Cargá al menos un mail para recibir los avisos.'; return; }
+    const cuando = u && u.at ? new Date(u.at).toLocaleString('es-AR', { day:'numeric', month:'numeric', hour:'2-digit', minute:'2-digit', hour12:false }) : '';
+    estado.textContent = u && u.ok
+      ? (u.prueba ? 'Prueba enviada el ' + cuando + '. ' : 'Último aviso enviado el ' + cuando + '. ') + 'Los avisos están activos.'
+      : 'Los avisos están activos.';
+    estado.classList.add('bien');
+  }
+  async function cargarAvisos(){
+    try{ pintarAvisos(await llamarAvisos({ accion:'avisos' })); }
+    catch(e){ pintarAvisos({ mails:[], servicio:true }, { texto:'No se pudo leer la configuración de avisos: ' + e.message, tipo:'mal' }); }
+  }
+  async function conBoton(btn, enCurso, tarea){
+    const antes = btn.textContent;
+    btn.disabled = true; btn.textContent = enCurso;
+    try{ await tarea(); }
+    finally{ btn.disabled = false; btn.textContent = antes; }
+  }
+  $('avisosGuardarBtn').addEventListener('click', ()=> conBoton($('avisosGuardarBtn'), 'Guardando…', async ()=>{
+    try{
+      const cfg = await llamarAvisos({ accion:'avisosGuardar', mails: $('avisosMails').value });
+      $('avisosMails').blur();
+      pintarAvisos(cfg, cfg.mails.length ? (cfg.servicio ? { texto:'Guardado. Los avisos van a llegar a ' + cfg.mails.join(', ') + '.', tipo:'bien' } : null) : { texto:'Guardado: sin mails, no se manda ningún aviso.' });
+    }catch(e){ pintarAvisos({ mails:[], servicio:true }, { texto: e.message, tipo:'mal' }); }
+  }));
+  $('avisosProbarBtn').addEventListener('click', ()=> conBoton($('avisosProbarBtn'), 'Mandando…', async ()=>{
+    try{
+      // Si cambiaron los mails y no tocaron Guardar, se guardan antes de probar.
+      await llamarAvisos({ accion:'avisosGuardar', mails: $('avisosMails').value });
+      const cfg = await llamarAvisos({ accion:'avisosProbar' });
+      const u = cfg.ultimoEnvio || {};
+      pintarAvisos(cfg, u.ok ? { texto:'Listo: mandé un mail de prueba a ' + cfg.mails.join(', ') + '. Si no aparece, fijate en spam.', tipo:'bien' } : { texto:'No se pudo mandar: ' + (u.error || 'error'), tipo:'mal' });
+    }catch(e){ pintarAvisos({ mails:[], servicio:true }, { texto: e.message, tipo:'mal' }); }
+  }));
+  $('avisosClaveBtn').addEventListener('click', ()=> conBoton($('avisosClaveBtn'), 'Conectando…', async ()=>{
+    const clave = $('avisosClave').value.trim();
+    if(!clave){ $('avisosClave').focus(); return; }
+    try{
+      const cfg = await llamarAvisos({ accion:'avisosGuardar', clave });
+      $('avisosClave').value = '';
+      pintarAvisos(cfg, { texto:'Servicio conectado. Tocá "Mandar prueba" para ver que llegue.', tipo:'bien' });
+    }catch(e){ $('avisosEstado').className = 'estado mal'; $('avisosEstado').textContent = e.message; }
+  }));
+
+  $('historyAutor').addEventListener('change', ()=>{
+    try{ localStorage.setItem('cc-autor', $('historyAutor').value.trim()); }catch(e){}
+    showToast($('historyAutor').value.trim() ? 'Listo: tus cambios desde este dispositivo van a figurar como ' + $('historyAutor').value.trim() + '.' : 'Tus cambios van a figurar con el nombre del dispositivo.');
+  });
+  $('historyFiltros').addEventListener('click', (ev)=>{
+    const btn = ev.target.closest('[data-filtro]');
+    if(!btn) return;
+    historiaFiltro = btn.dataset.filtro;
+    [...$('historyFiltros').children].forEach(x => x.classList.toggle('active', x === btn));
+    renderHistoria();
+  });
+  $('historyBtn').addEventListener('click', async ()=>{
+    $('historyAutor').value = autorLocal();
+    $('historyList').innerHTML = '<div class="ideas-empty">Cargando…</div>';
+    $('historyCount').textContent = '';
+    $('historyModal').classList.add('open');
+    cargarAvisos();
+    try{ await cargarHistoria(); renderHistoria(); }
+    catch(e){ $('historyList').innerHTML = ''; const x = document.createElement('div'); x.className = 'ideas-empty'; x.textContent = 'No se pudo cargar la historia: ' + e.message; $('historyList').appendChild(x); }
+  });
+  $('closeHistoryModal').addEventListener('click', ()=>{ $('historyModal').classList.remove('open'); });
+
 
   // ---------- asistente de contenido ----------
   // El agente nunca escribe: devuelve una propuesta y acá se muestra para que la persona

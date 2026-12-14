@@ -20,6 +20,7 @@
 
 const { leerRegistro, leerClaves } = require('../lib/acceso');
 const { borrarArchivos } = require('../lib/archivos');
+const { revisarAvisos } = require('../lib/avisos');
 const {
   APP_SECRET, claveConexion, claveRegistro, prefijoDatos, leerJson, guardarJson, graph
 } = require('../lib/instagram');
@@ -418,6 +419,11 @@ module.exports = async (req, res) => {
       }
     }
   }
+
+  // Lo que se publicó o falló va a la historia de cada marca, y los errores por mail. Va al
+  // final y aparte: un mail que no sale no puede frenar ni atrasar una publicación.
+  try { (await revisarAvisos(registroMarcas)).forEach(l => informe.push(l)); }
+  catch (e) { informe.push('avisos: ' + e.message); }
 
   return res.status(200).json({ ok: true, ms: Date.now() - arranque, informe });
 };

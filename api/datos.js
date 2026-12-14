@@ -16,6 +16,8 @@ const {
   cabeceras, leerRegistro, invalidarCache, resolverToken, puedeAcceder,
   codigoAlAzar, leerClaves, pinAlAzar
 } = require('../lib/acceso');
+const historia = require('../lib/historia');
+const avisos = require('../lib/avisos');
 
 // Huella del texto guardado: el navegador calcula la misma (sha256 en hexadecimal sobre el
 // texto en UTF-8) para decir sobre qué versión de un día estuvo trabajando.
@@ -65,6 +67,17 @@ module.exports = async (req, res) => {
     if (accion === 'set') {
       if (!puedeAcceder(sesion, key)) return res.status(403).json({ error: 'Sin permiso para guardar ese dato.' });
       if (typeof value !== 'string') return res.status(400).json({ error: 'El valor tiene que ser texto.' });
+      // La historia la escribe solo el servidor: si se pudiera guardar desde el navegador, una
+      // copia vieja también podría borrarla.
+      if (historia.esClaveHistoria(key)) return res.status(403).json({ error: 'La historia no se edita.' });
+      const esDia = !!historia.esClaveDia(key);
+      const quien = esDia ? historia.quienDe(sesion, req.body.autor, req.headers && req.headers['user-agent']) : null;
+      // Anotar en la historia nunca puede hacer fallar un guardado que ya entró.
+      const anotarHistoria = async (viejo) => {
+        if (!esDia) return;
+        try { await historia.anotarGuardado(key, viejo, value, quien); }
+        catch (e) { console.warn('historia', key, e.message); }
+      };
 
       // Guardado con versión: el navegador manda la huella (sha256) de la versión del día
       // sobre la que estuvo trabajando, o null si arrancó de un día vacío. Si en la base hay
@@ -105,9 +118,19 @@ module.exports = async (req, res) => {
         const escritas = await r1.json().catch(() => null);
         // Cero filas escritas: alguien guardó justo entre la lectura y la escritura.
         if (!Array.isArray(escritas) || !escritas.length) return conflicto(await filaDe());
+        await anotarHistoria(actual && actual.value != null ? actual.value : null);
         return res.status(200).json({ ok: true });
       }
 
+      // Sin versión (la extensión, guardados viejos): para la historia hace falta lo que había.
+      let viejo = null;
+      if (esDia) {
+        try {
+          const r0 = await fetch(`${KV()}?key=eq.${encodeURIComponent(key)}&select=value`, { headers: cabeceras(), cache: 'no-store' });
+          const filas = r0.ok ? await r0.json() : [];
+          viejo = filas.length ? filas[0].value : null;
+        } catch (e) { viejo = undefined; }
+      }
       const r = await fetch(KV(), {
         method: 'POST',
         headers: cabeceras({ Prefer: 'resolution=merge-duplicates,return=minimal' }),
@@ -115,7 +138,33 @@ module.exports = async (req, res) => {
         cache: 'no-store'
       });
       if (!r.ok) throw new Error('http ' + r.status + ' ' + (await r.text()).slice(0, 200));
+      if (viejo !== undefined) await anotarHistoria(viejo);
       return res.status(200).json({ ok: true });
+    }
+
+    // Avisos por mail cuando un posteo no se puede publicar (ver lib/avisos.js). Cada marca
+    // configura los suyos; el administrador, los de la marca que tenga abierta.
+    if (accion === 'avisos' || accion === 'avisosGuardar' || accion === 'avisosProbar') {
+      const marca = sesion.rol === 'admin'
+        ? String(req.body.cliente || '').toLowerCase().replace(/[^a-z0-9-]/g, '')
+        : sesion.slug;
+      try {
+        if (accion === 'avisos') return res.status(200).json(await avisos.verConfig(marca));
+        if (accion === 'avisosGuardar') {
+          const { mails, clave, borrarClave } = req.body;
+          return res.status(200).json(await avisos.guardarConfig(marca, { mails, clave, borrarClave }));
+        }
+        let nombre = sesion.rol === 'admin' ? '' : sesion.nombre;
+        if (!nombre && marca) {
+          const reg = await leerRegistro();
+          const m = (reg.marcas || []).find(x => x.slug === marca);
+          nombre = m ? (m.nombre || m.slug) : marca;
+        }
+        return res.status(200).json(await avisos.probarConfig(marca, nombre));
+      } catch (e) {
+        if (e.status === 400) return res.status(400).json({ error: e.message });
+        throw e;
+      }
     }
 
     // Listado de marcas para el panel del administrador. Devuelve los tokens porque es
