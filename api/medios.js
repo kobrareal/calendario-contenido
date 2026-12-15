@@ -124,6 +124,7 @@ module.exports = async (req, res) => {
       const almacen = cuerpo.almacen === 'supabase' || cuerpo.almacen === 'respaldo' ? cuerpo.almacen : '';
       if (tamano > MAXIMO(almacen)) {
         return res.status(413).json({
+          maximo: MAXIMO(almacen),
           error: `El archivo pesa ${Math.round(tamano / MB)} MB y el máximo es ${MAXIMO(almacen) / MB} MB. Exportalo más liviano` +
             // Con el respaldo el tope es 50 MB y un reel largo no entra: queda pegar su link.
             (!usaR2(almacen) && !usaBlob(almacen) ? ', o usá "Pegar link" con el link público del video (por ejemplo, el de Tutdrive).' : '.')
