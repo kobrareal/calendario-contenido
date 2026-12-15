@@ -22,10 +22,17 @@ const { handleUpload } = require('@vercel/blob/client');
 
 const blobConfigurado = () => !!process.env.BLOB_READ_WRITE_TOKEN;
 
+// Dónde va cada subida, según lo que pida el navegador en "almacen":
+//   (nada)       R2 si está configurado; si no, Blob; si no, Supabase.
+//   'supabase'   el navegador vio a Blob suspendido: R2 igual va primero (no depende de Blob).
+//   'respaldo'   la subida a R2 falló en este navegador: Supabase sí o sí.
+const usaR2 = (almacen) => almacen !== 'respaldo' && r2Configurado();
+const usaBlob = (almacen) => !almacen && !r2Configurado() && blobConfigurado();
+
 // Tope por archivo según dónde se guarde. Con R2 y Blob manda Instagram: 300 MB es lo máximo
 // que acepta para un reel. Con Supabase manda su plan gratis.
 const MB = 1024 * 1024;
-const MAXIMO = (almacen) => (almacen !== 'supabase' && (r2Configurado() || blobConfigurado()) ? 300 : 50) * MB;
+const MAXIMO = (almacen) => (usaR2(almacen) || usaBlob(almacen) ? 300 : 50) * MB;
 
 // La forma exacta de una ruta que arma "firmar". Se vuelve a comprobar cuando Blob pide el
 // permiso de subida, porque ahí la ruta llega desde el navegador.
@@ -114,22 +121,22 @@ module.exports = async (req, res) => {
       const tamano = Number(cuerpo.tamano) || 0;
       // "almacen: supabase" lo pide el navegador cuando Vercel Blob rechaza la subida (store
       // suspendido por límite del plan): se usa el respaldo hasta que vuelva.
-      const almacen = cuerpo.almacen === 'supabase' ? 'supabase' : '';
+      const almacen = cuerpo.almacen === 'supabase' || cuerpo.almacen === 'respaldo' ? cuerpo.almacen : '';
       if (tamano > MAXIMO(almacen)) {
         return res.status(413).json({
           error: `El archivo pesa ${Math.round(tamano / MB)} MB y el máximo es ${MAXIMO(almacen) / MB} MB. Exportalo más liviano` +
             // Con el respaldo el tope es 50 MB y un reel largo no entra: queda pegar su link.
-            (almacen === 'supabase' ? ', o usá "Pegar link" con el link público del video (por ejemplo, el de Tutdrive).' : '.')
+            (!usaR2(almacen) && !usaBlob(almacen) ? ', o usá "Pegar link" con el link público del video (por ejemplo, el de Tutdrive).' : '.')
         });
       }
 
       const mes = new Date().toISOString().slice(0, 7);
       const ruta = `${carpetaDe(sesion, cuerpo.cliente)}/${mes}/${codigoAlAzar(16)}.${ext}`;
 
-      if (!almacen && r2Configurado()) return res.status(200).json(Object.assign({ ruta }, permisoDeSubida(ruta)));
+      if (usaR2(almacen)) return res.status(200).json(Object.assign({ modo: 'r2', ruta }, permisoDeSubida(ruta)));
       // Con Blob la subida la hace la librería del navegador, que vuelve a pedir permiso acá
       // (blob.generate-client-token) para esta misma ruta.
-      if (!almacen && blobConfigurado()) return res.status(200).json({ modo: 'blob', ruta });
+      if (usaBlob(almacen)) return res.status(200).json({ modo: 'blob', ruta });
 
       await asegurarBucket();
       const r = await fetch(`${STORAGE()}/object/upload/sign/${BUCKET}/${ruta}`, {

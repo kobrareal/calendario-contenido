@@ -8249,9 +8249,9 @@
 
     // XMLHttpRequest y no fetch: fetch no informa el avance de una subida, y con un video
     // de 40 MB una barra quieta parece colgada.
-    await new Promise((resolve, reject)=>{
+    const subirPut = (destino)=> new Promise((resolve, reject)=>{
       const xhr = new XMLHttpRequest();
-      xhr.open('PUT', json.subida);
+      xhr.open('PUT', destino.subida);
       xhr.setRequestHeader('Content-Type', tipoMime);
       xhr.upload.onprogress = e => { if(e.lengthComputable && alProgreso) alProgreso(e.loaded / e.total); };
       xhr.onload = ()=> (xhr.status >= 200 && xhr.status < 300) ? resolve()
@@ -8259,8 +8259,22 @@
       xhr.onerror = ()=> reject(new Error('Se cortó la conexión durante la subida'));
       xhr.send(blob);
     });
-    // Mismo control que con Blob: un link que no abre acá no le sirve a Instagram.
-    if(!(await abreRecienSubido(json.url))){
+    try{
+      await subirPut(json);
+      // Mismo control que con Blob: un link que no abre acá no le sirve a Instagram.
+      if(json.modo === 'r2' && !(await abreRecienSubido(json.url))) throw new Error('el link de R2 no abre');
+    }catch(e){
+      // R2 mal configurado (CORS, permiso vencido, acceso público apagado): se prueba una vez
+      // con el respaldo, que acepta hasta 50 MB. Si el archivo pesa más, se avisa.
+      if(json.modo !== 'r2') throw e;
+      if(blob.size > 50 * 1024 * 1024){
+        throw new Error('No se pudo subir a Cloudflare R2 (' + e.message + ') y el archivo pesa más de 50 MB para el respaldo. Usá "Pegar link" con el link público del video.');
+      }
+      if(alProgreso) alProgreso(0);
+      json = await firmar('respaldo');
+      await subirPut(json);
+    }
+    if(json.modo !== 'r2' && !(await abreRecienSubido(json.url))){
       throw new Error('El archivo se subió pero su link no abre, así que Instagram tampoco lo podría bajar. Probá de nuevo, o usá "Pegar link" con un link público.');
     }
 
