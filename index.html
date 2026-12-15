@@ -771,6 +771,16 @@
     font:600 12px 'IBM Plex Mono',monospace;color:#fff;background:var(--danger);border:0;
   }
   .nota-choques:hover{filter:brightness(1.1);}
+  /* Al lado del aviso de choques: el arreglo en un click. Va con borde y sin relleno para
+     que se lea como la acción del aviso rojo y no como un segundo aviso. */
+  .nota-reasignar,.aviso-choque-btn{
+    padding:3px 9px;border-radius:999px;cursor:pointer;
+    font:600 12px 'IBM Plex Mono',monospace;color:var(--danger);
+    background:transparent;border:1px solid var(--danger);
+  }
+  .nota-reasignar{margin-left:6px;}
+  .aviso-choque-btn{margin-left:8px;font-size:11.5px;white-space:nowrap;}
+  .nota-reasignar:hover,.aviso-choque-btn:hover{background:rgba(242,97,122,.14);}
   /* Dos cosas parecidas que NO son lo mismo:
      - .tag.sin-contenido es el marcador R/S de un día al que todavía no se le cargó nada.
        Va sin fondo y con borde punteado, justamente para que se lea como un hueco.
@@ -5085,6 +5095,13 @@
         `${fechaCorta(c.key)} ${c.hora}: ` + c.items.map(nombreDePosteo).join(' + ')).join('\n');
       html += ` <button type="button" class="nota-choques" title="${escapeHtml('Mismo día y horario:\n' + detalle + '\n\nClick para ir a cada uno')}">` +
         `⚠ ${choques.length} choque${choques.length === 1 ? '' : 's'} de horario</button>`;
+      // El botón solo aparece si hay algo que se pueda mover: un choque entre dos posteos
+      // que ya salieron no tiene arreglo.
+      const plan = planDeReasignacion().filter(p => p.hasta);
+      if(plan.length){
+        html += ` <button type="button" class="nota-reasignar" title="${escapeHtml('Pasa a un horario libre del mismo día:\n' + textoDelPlan(plan) + '\n\nAntes de aplicarlo te muestra el cambio para que lo confirmes.')}">` +
+          `⇄ Reasignar horario${plan.length === 1 ? '' : 's'}</button>`;
+      }
     }
     // Lo programado con un archivo que no abre no va a salir: va acá por lo mismo.
     const caidos = caidosDelMes();
@@ -5707,8 +5724,9 @@
   // Dos posteos del feed el mismo día y a la misma hora salen juntos en Instagram y uno
   // tapa al otro. Pasa sobre todo al arrastrar posteos entre días: la hora viaja con el
   // posteo y el día de destino ya tenía algo a esa hora. Se avisa en el chip, en la tarjeta,
-  // arriba del mes y al momento de mover; no se corrige solo, porque cuál se corre es una
-  // decisión de quien arma el mes.
+  // arriba del mes y al momento de mover. No se corrige sin que nadie lo pida, porque cuál
+  // se corre es una decisión de quien arma el mes: al lado de cada aviso hay un botón que
+  // propone el horario libre y lo aplica (ver "reasignar horarios", más abajo).
   // Solo el feed (las stories no compiten por el mismo lugar) y solo de hoy en adelante:
   // un choque de un día que ya pasó no tiene arreglo y llenaría el mes de rojo.
   function claveDeHoy(){
@@ -5754,9 +5772,146 @@
     });
     return res;
   }
+  // ---------- reasignar horarios ----------
+  // El arreglo de un choque: el que se corre pasa a un horario libre del MISMO día (cambiar
+  // de día es otra decisión). El horario sale de los que la marca ya usa en el mes —cada
+  // marca tiene los suyos y el mes cargado los dice mejor que una lista fija—, con una
+  // grilla de media hora entre las 10 y las 22 por si los de siempre están ocupados, y lo
+  // más lejos posible de los otros posteos del día: dos posteos con 15 minutos de
+  // diferencia se pisan casi igual que dos a la misma hora.
+  function aMinutos(t){ const [h, m] = String(t || '').split(':').map(Number); return (h || 0) * 60 + (m || 0); }
+  function aHora(min){ return String(Math.floor(min / 60)).padStart(2, '0') + ':' + String(min % 60).padStart(2, '0'); }
+  // Lo que ya salió (o está saliendo) no se mueve: correrlo no lo despublica, y uno con la
+  // hora pasada que no salió se volvería a intentar a la hora nueva sin que nadie lo pida.
+  function posteoFijo(key, it){
+    if(!it || it.status === 'publicado') return true;
+    const est = estadoPublicacion(key, it);
+    if(est === 'publicado' || est === 'procesando') return true;
+    return momentoDelPosteo(key, it) <= Date.now();
+  }
+  // Cuántas veces se usó cada horario en el feed del mes, en total y por tipo de posteo.
+  function usosDeHorarios(){
+    const total = {}, porTipo = {};
+    Object.keys(monthData).forEach(k => ((monthData[k] || {}).feed || []).forEach(it=>{
+      if(!it || !/^\d{1,2}:\d{2}$/.test(it.time || '')) return;
+      total[it.time] = (total[it.time] || 0) + 1;
+      const tipo = kindFeed(it.kind);
+      (porTipo[tipo] = porTipo[tipo] || {})[it.time] = (porTipo[tipo][it.time] || 0) + 1;
+    }));
+    return { total, porTipo };
+  }
+  // `ocupados`: los horarios (en minutos) de los otros posteos del feed de ese día.
+  function horarioLibre(key, item, ocupados, usos){
+    const ahora = new Date();
+    // Hoy, con 20 minutos de margen: el publicador pasa cada 5 y hay que darle tiempo a
+    // quien esté cargando algo más.
+    const desde = key === claveDeHoy() ? ahora.getHours() * 60 + ahora.getMinutes() + 20 : 0;
+    const tipo = usos.porTipo[kindFeed(item.kind)] || {};
+    const original = aMinutos(item.time);
+    const candidatos = new Set(Object.keys(usos.total).map(aMinutos));
+    for(let m = 10 * 60; m <= 22 * 60; m += 30) candidatos.add(m);
+    const libres = [...candidatos].filter(m => m >= desde && m < 24 * 60 && !ocupados.includes(m));
+    const distancia = m => ocupados.length ? Math.min(...ocupados.map(o => Math.abs(o - m))) : 24 * 60;
+    for(const sep of [90, 60, 30, 5]){ // minutos de separación: de más holgada a más justa
+      const ok = libres.filter(m => distancia(m) >= sep);
+      if(!ok.length) continue;
+      // Primero los horarios que la marca más usa para ese tipo de posteo, después los que
+      // más usa en general y, a igualdad, el más cercano al que tenía.
+      ok.sort((a, b) =>
+        (tipo[aHora(b)] || 0) - (tipo[aHora(a)] || 0) ||
+        (usos.total[aHora(b)] || 0) - (usos.total[aHora(a)] || 0) ||
+        Math.abs(a - original) - Math.abs(b - original));
+      return aHora(ok[0]);
+    }
+    return null;
+  }
+  // Qué se movería: [{key, item, desde, hasta}] (hasta = null si ese día no queda lugar).
+  // Sin `solo`, arregla todos los choques del mes: en cada uno se queda el que ya salió, si
+  // hay; si no, el que está en un horario que la marca usa para su tipo y, a igualdad, el
+  // que se cargó primero. Con `solo` ({key, id}) mueve únicamente ese posteo.
+  function planDeReasignacion(solo){
+    const usos = usosDeHorarios();
+    const plan = [];
+    const horarios = {}; // key -> Map(id -> horario), con los cambios que ya se planearon
+    choquesDelMes().forEach(g=>{
+      const feed = ((monthData[g.key] || {}).feed || []).filter(it => it && it.time);
+      const mapa = horarios[g.key] || (horarios[g.key] = new Map(feed.map(it => [it.id, it.time])));
+      const grupo = g.items.filter(it => mapa.get(it.id) === g.hora);
+      if(grupo.length < 2) return;
+      let mover;
+      if(solo){
+        if(solo.key !== g.key) return;
+        mover = grupo.filter(it => it.id === solo.id && !posteoFijo(g.key, it));
+      }else{
+        // En proporción y no en cantidad: hay muchos más reels que carruseles, y contando
+        // a secas un NEW IN perdería siempre su 12:30 de todas las semanas.
+        const tipoUsa = it => {
+          const usosTipo = usos.porTipo[kindFeed(it.kind)] || {};
+          const total = Object.values(usosTipo).reduce((s, n) => s + n, 0);
+          return total ? (usosTipo[g.hora] || 0) / total : 0;
+        };
+        const queda = grupo.slice().sort((a, b) =>
+          (posteoFijo(g.key, b) ? 1 : 0) - (posteoFijo(g.key, a) ? 1 : 0) ||
+          tipoUsa(b) - tipoUsa(a) ||
+          feed.indexOf(a) - feed.indexOf(b))[0];
+        mover = grupo.filter(it => it !== queda && !posteoFijo(g.key, it));
+      }
+      mover.forEach(it=>{
+        const ocupados = [...mapa.entries()].filter(([id]) => id !== it.id).map(([, t]) => aMinutos(t));
+        const hasta = horarioLibre(g.key, it, ocupados, usos);
+        if(hasta) mapa.set(it.id, hasta);
+        plan.push({ key: g.key, item: it, desde: g.hora, hasta });
+      });
+    });
+    return plan;
+  }
+  function textoDelPlan(plan){
+    return plan.map(p => `${fechaCorta(p.key)} «${nombreDePosteo(p.item)}»: ${p.desde} → ${p.hasta}`).join('\n');
+  }
+  // Aplica el plan y guarda cada día tocado. Devuelve cuántos posteos cambió.
+  async function aplicarReasignacion(plan){
+    const cambios = plan.filter(p => p.hasta);
+    if(!cambios.length) return 0;
+    // Si quedó un guardado esperando, que salga antes: si saliera después, llevaría la
+    // copia del día de antes de este cambio.
+    await flushSave();
+    const dias = [...new Set(cambios.map(p => p.key))];
+    dias.forEach(k => pushUndo(k));
+    let hechos = 0;
+    cambios.forEach(p=>{
+      // Se busca por id en lo que hay ahora: si mientras tanto se juntaron cambios de otra
+      // persona, el objeto del plan puede no ser el mismo que está en el día.
+      const it = ((monthData[p.key] || {}).feed || []).find(x => x && x.id === p.item.id);
+      if(it && it.time === p.desde){ it.time = p.hasta; hechos++; }
+    });
+    dias.forEach(k => { if(monthData[k] && monthData[k].feed) monthData[k].feed.sort(compareByTime); });
+    for(const k of dias) await saveDayNow(k);
+    renderCalendar();
+    if(openDate && dias.includes(openDate) && $('dayOverlay').classList.contains('open')) renderDayPanelItems(openDate);
+    return hechos;
+  }
+  async function reasignarTodos(){
+    const plan = planDeReasignacion();
+    const cambios = plan.filter(p => p.hasta);
+    const sinLugar = plan.filter(p => !p.hasta);
+    if(!cambios.length){
+      showToast(sinLugar.length ? 'Ese día no queda ningún horario libre: movelo a otro día.' : 'No hay nada que reasignar.', { aviso: !!sinLugar.length });
+      return;
+    }
+    const extra = sinLugar.length
+      ? `\n\nSin lugar ese día (hay que moverlos a otro día):\n` + sinLugar.map(p => `${fechaCorta(p.key)} «${nombreDePosteo(p.item)}» ${p.desde}`).join('\n')
+      : '';
+    if(!confirm('Se cambia el horario de estos posteos, en el mismo día:\n\n' + textoDelPlan(cambios) + extra + '\n\n¿Aplicar?')) return;
+    const hechos = await aplicarReasignacion(cambios);
+    const dias = new Set(cambios.map(p => p.key)).size;
+    showToast(`Listo: ${hechos} posteo${hechos === 1 ? '' : 's'} con horario nuevo.` +
+      (dias > 1 ? ` Para volver atrás, ↶ Deshacer (${dias} veces, una por día).` : ' Para volver atrás, ↶ Deshacer.'));
+  }
+
   // Cada click en la pastilla de choques abre el siguiente, así se recorren todos.
   let choqueSiguiente = 0;
   $('unassignedNote').addEventListener('click', (e)=>{
+    if(e.target.closest('.nota-reasignar')){ reasignarTodos(); return; }
     if(e.target.closest('.nota-caidos')){
       const lista = caidosDelMes();
       if(!lista.length) return;
@@ -9266,6 +9421,29 @@
       aviso.className = 'aviso-choque';
       aviso.innerHTML = `<strong>⚠ Mismo día y horario.</strong> ` +
         escapeHtml(fraseChoque(item, choques)) + '. Cambiá el horario de uno para que no salgan juntos.';
+      // El botón ya dice a qué hora lo pasa, así que se aplica sin preguntar (se deshace con
+      // ↶). Sale en las dos tarjetas que chocan: quien arma el mes elige cuál se corre.
+      const propuesta = planDeReasignacion({ key, id: item.id }).find(p => p.hasta);
+      if(propuesta){
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'aviso-choque-btn';
+        btn.textContent = `⇄ Pasarlo a las ${propuesta.hasta}`;
+        btn.title = 'Horario libre del mismo día, lejos de los otros posteos y entre los que la marca suele usar';
+        btn.addEventListener('click', async (e)=>{
+          e.stopPropagation();
+          btn.disabled = true;
+          const hechos = await aplicarReasignacion([propuesta]);
+          if(hechos){
+            enfocarTarjeta(item.id);
+            showToast(`Pasó a las ${propuesta.hasta}. Para volver atrás, ↶ Deshacer.`);
+          }else{
+            btn.disabled = false;
+            showToast('El día cambió mientras tanto: fijate el horario de nuevo.', { aviso:true });
+          }
+        });
+        aviso.appendChild(btn);
+      }
       card.appendChild(aviso);
     }
 
