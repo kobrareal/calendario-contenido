@@ -4054,7 +4054,9 @@
         colaboradores: normalizarColaboradores(it.colaboradores),
         // Reel de prueba: sale primero solo a quien no sigue la cuenta. graduacion dice cómo
         // pasa después a los seguidores: 'SS_PERFORMANCE' (solo si le va bien) o 'MANUAL'.
-        prueba: (it.prueba && it.prueba.activo) ? { activo: true, graduacion: it.prueba.graduacion === 'MANUAL' ? 'MANUAL' : 'SS_PERFORMANCE' } : null
+        prueba: (it.prueba && it.prueba.activo) ? { activo: true, graduacion: it.prueba.graduacion === 'MANUAL' ? 'MANUAL' : 'SS_PERFORMANCE' } : null,
+        // Hecho con IA: Instagram le pone la etiqueta "Información de IA" (is_ai_generated).
+        ia: !!it.ia
       };
       });
     }else if(feed && (feed.angle || feed.text || feed.thumb)){
@@ -4095,7 +4097,9 @@
         colaboradores: normalizarColaboradores(it.colaboradores),
         // Reel de prueba: sale primero solo a quien no sigue la cuenta. graduacion dice cómo
         // pasa después a los seguidores: 'SS_PERFORMANCE' (solo si le va bien) o 'MANUAL'.
-        prueba: (it.prueba && it.prueba.activo) ? { activo: true, graduacion: it.prueba.graduacion === 'MANUAL' ? 'MANUAL' : 'SS_PERFORMANCE' } : null
+        prueba: (it.prueba && it.prueba.activo) ? { activo: true, graduacion: it.prueba.graduacion === 'MANUAL' ? 'MANUAL' : 'SS_PERFORMANCE' } : null,
+        // Hecho con IA: Instagram le pone la etiqueta "Información de IA" (is_ai_generated).
+        ia: !!it.ia
       };
       });
     }else if(stories && (stories.angle || stories.text)){
@@ -8904,6 +8908,27 @@
         extras.appendChild(pruebaFila);
       }
 
+      // Hecho con IA: Instagram muestra la etiqueta "Información de IA" en el posteo. Desde
+      // diciembre de 2026 recorta el alcance del contenido realista hecho con IA sin declarar.
+      const iaFila = document.createElement('div');
+      iaFila.className = 'pub-fila pub-prueba';
+      const iaEtiqueta = document.createElement('label');
+      iaEtiqueta.className = 'pub-prueba-check';
+      iaEtiqueta.title = 'Instagram le pone la etiqueta «Información de IA». Marcalo si la imagen o el video se generó o se editó con IA de forma realista.';
+      const iaChk = document.createElement('input');
+      iaChk.type = 'checkbox';
+      iaChk.className = 'pub-ia';
+      iaChk.checked = !!item.ia;
+      iaEtiqueta.append(iaChk, ' Hecho con IA (etiqueta de Instagram)');
+      iaChk.addEventListener('change', ()=>{
+        pushUndo(key);
+        item.ia = iaChk.checked;
+        guardar();
+        pintarAviso();
+      });
+      iaFila.append(iaEtiqueta);
+      extras.appendChild(iaFila);
+
       const colabFila = document.createElement('label');
       colabFila.className = 'pub-fila';
       const colabEtiqueta = document.createElement('span');
@@ -9141,6 +9166,7 @@
                 ? ', como reel de prueba (solo a no seguidores; lo pasás vos desde Instagram).'
                 : ', como reel de prueba (primero a no seguidores; pasa a seguidores si le va bien).')
             : '.') +
+          (!esStory && item.ia ? ' Con la etiqueta «Información de IA».' : '') +
           (esStory ? ' Las stories se publican sin texto: Instagram no deja agregarlo por API.' : '');
       }
     };
@@ -10861,7 +10887,7 @@
     title:'título', time:'hora', status:'estado', approval:'aprobación', kind:'formato',
     programar:'publicar automáticamente', hideFromPreview:'mostrar en el feed',
     text:'copy', script:'guion', context:'contexto', clientNote:'nota',
-    media:'archivos', portada:'portada', angles:'ángulos', colaboradores:'colaboradores', prueba:'prueba'
+    media:'archivos', portada:'portada', angles:'ángulos', colaboradores:'colaboradores', prueba:'prueba', ia:'etiqueta de IA'
   };
   const ESTADO_HISTORIA = { pendiente:'Pendiente', 'por-grabar':'Por grabar', grabado:'Grabado', editando:'Editando', listo:'Listo', programado:'Programado', publicado:'Publicado' };
   const APROBACION_HISTORIA = { 'sin-revisar':'Sin revisar', aprobado:'Aprobado', cambios:'Pidió cambios' };

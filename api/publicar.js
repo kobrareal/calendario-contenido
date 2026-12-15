@@ -87,8 +87,21 @@ function problema(item, esStory) {
 
 // ---------- pasos con Instagram ----------
 async function crearContenedor(cuenta, token, params) {
-  const j = await graph(`/${cuenta}/media`, { metodo: 'POST', params, token });
-  return j.id;
+  try {
+    const j = await graph(`/${cuenta}/media`, { metodo: 'POST', params, token });
+    return j.id;
+  } catch (e) {
+    // La etiqueta de IA (is_ai_generated, junio 2026) es nueva y Meta no dice si la aceptan
+    // todos los formatos. Si la rechaza, el posteo sale igual sin ella: perder la etiqueta es
+    // mejor que no publicar.
+    if (params.is_ai_generated && (e.codigo === 100 || /is_ai_generated/i.test(e.message || ''))) {
+      const sinIa = Object.assign({}, params);
+      delete sinIa.is_ai_generated;
+      const j = await graph(`/${cuenta}/media`, { metodo: 'POST', params: sinIa, token });
+      return j.id;
+    }
+    throw e;
+  }
 }
 async function estadoContenedor(id, token) {
   const j = await graph(`/${id}`, { params: { fields: 'status_code,status' }, token });
@@ -116,6 +129,7 @@ async function crearPendientes(reg, item, esStory, cuenta, token, guardar) {
   reg.hijos = Array.isArray(reg.hijos) ? reg.hijos : [];
   reg.caption = armado.caption;
   reg.colaboradores = armado.colaboradores;
+  reg.ia = !!armado.ia;
   for (let i = reg.hijos.length; i < armado.hijos.length; i++) {
     reg.hijos.push(await crearContenedor(cuenta, token, armado.hijos[i]));
     await guardar();
@@ -134,6 +148,10 @@ function empezar(item, esStory) {
   // imagen). Instagram los recibe como lista JSON de nombres de usuario.
   const colab = (Array.isArray(item.colaboradores) ? item.colaboradores : []).slice(0, 3);
   const conColab = (p) => colab.length ? Object.assign(p, { collaborators: JSON.stringify(colab) }) : p;
+  // Etiqueta "Información de IA" de Instagram: va en el contenedor que se publica (en un
+  // carrusel, el padre; Meta no la admite en cada imagen). Las stories no la llevan.
+  const ia = !!item.ia;
+  const conIa = (p) => ia ? Object.assign(p, { is_ai_generated: 'true' }) : p;
   const archivo = (m, extra) => Object.assign(
     m.tipo === 'video' ? { video_url: m.url } : { image_url: m.url }, extra);
 
@@ -142,7 +160,7 @@ function empezar(item, esStory) {
   }
   const kind = ['carrusel', 'imagen'].includes(item.kind) ? item.kind : 'reel';
   if (kind === 'imagen') {
-    return { unico: conColab({ image_url: media[0].url, caption }) };
+    return { unico: conIa(conColab({ image_url: media[0].url, caption })) };
   }
   if (kind === 'reel') {
     const prueba = item.prueba && item.prueba.activo;
@@ -156,11 +174,11 @@ function empezar(item, esStory) {
     // La portada es la miniatura con la que el reel aparece en el feed; sin ella, Instagram
     // toma el primer cuadro del video.
     if (item.portada && item.portada.url) reel.cover_url = item.portada.url;
-    return { unico: reel };
+    return { unico: conIa(reel) };
   }
   const hijos = media.map(m =>
     archivo(m, m.tipo === 'video' ? { media_type: 'VIDEO', is_carousel_item: 'true' } : { is_carousel_item: 'true' }));
-  return { hijos, caption, colaboradores: colab };
+  return { hijos, caption, colaboradores: colab, ia };
 }
 
 // Avanza un registro "procesando" todo lo que se pueda en esta vuelta. Devuelve el registro
@@ -174,6 +192,7 @@ async function avanzar(reg, cuenta, token) {
     }
     const padre = { media_type: 'CAROUSEL', children: reg.hijos.join(','), caption: reg.caption || '' };
     if (reg.colaboradores && reg.colaboradores.length) padre.collaborators = JSON.stringify(reg.colaboradores);
+    if (reg.ia) padre.is_ai_generated = 'true';
     reg.contenedor = await crearContenedor(cuenta, token, padre);
   }
   const e = await estadoContenedor(reg.contenedor, token);
