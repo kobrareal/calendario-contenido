@@ -64,6 +64,23 @@ module.exports = async (req, res) => {
       return res.status(200).json({ values: await leerClaves(sesion, keys) });
     }
 
+    // Cuándo se guardó por última vez cada clave, sin el contenido. La página la consulta cada
+    // minuto para avisar "hay cambios nuevos" cuando otra persona (u otra pestaña) cargó algo:
+    // pedir el mes entero cada minuto serían megas por pestaña abierta (las miniaturas van
+    // adentro), y esto son unas decenas de bytes por día.
+    if (accion === 'versiones') {
+      const permitidas = (Array.isArray(keys) ? keys : []).filter(k => puedeAcceder(sesion, k)).slice(0, 100);
+      if (!permitidas.length) return res.status(200).json({ versiones: {} });
+      const lista = permitidas.map(k => '"' + String(k).replace(/"/g, '\\"') + '"').join(',');
+      const r = await fetch(`${KV()}?key=in.(${lista})&select=key,updated_at`, {
+        headers: cabeceras(), cache: 'no-store'
+      });
+      if (!r.ok) throw new Error('http ' + r.status);
+      const versiones = {};
+      (await r.json()).forEach(f => { versiones[f.key] = f.updated_at || ''; });
+      return res.status(200).json({ versiones });
+    }
+
     if (accion === 'set') {
       if (!puedeAcceder(sesion, key)) return res.status(403).json({ error: 'Sin permiso para guardar ese dato.' });
       if (typeof value !== 'string') return res.status(400).json({ error: 'El valor tiene que ser texto.' });

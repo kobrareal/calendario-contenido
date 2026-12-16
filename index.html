@@ -4265,7 +4265,12 @@
       try{ const autor = (localStorage.getItem('cc-autor') || '').trim(); if(autor) cuerpo.autor = autor; }catch(e){}
       await this.llamar(cuerpo);
     },
-    async marcas(){ return (await this.llamar({ accion:'marcas' })).marcas || []; }
+    async marcas(){ return (await this.llamar({ accion:'marcas' })).marcas || []; },
+    // Cuándo se guardó cada clave por última vez (sin el contenido): ver vigilarCambios.
+    async versiones(keys){
+      if(!keys.length) return {};
+      return (await this.llamar({ accion:'versiones', keys })).versiones || {};
+    }
   };
 
   // ---------- generador de copy (Gemini) ----------
@@ -4753,6 +4758,8 @@
         }
       });
       ultimaLecturaMes = Date.now();
+      // Desde acá, lo que cambie en estos días es nuevo para esta pestaña (aviso de cambios).
+      lineaDeBaseVersiones(keys);
     }catch(e){ /* keep whatever was loaded */ }
     keys.forEach(k => fijarBase(k, origen[k]));
     if(onProgress) onProgress(0.4);
@@ -14114,20 +14121,184 @@
     });
   }
 
-  function mostrarAvisoActualizacion(){
-    if(document.getElementById('avisoUpdate')) return;
-    const barra = document.createElement('div');
+  // ---------- avisos de actualización ----------
+  // Un solo aviso abajo de la pantalla, con "Actualizar", para dos cosas distintas:
+  //  - código: se publicó una versión nueva de la página. El service worker solo se entera
+  //    si cambia sw.js, y casi todos los arreglos tocan index.html, así que además se le
+  //    pregunta al servidor por la huella (ETag) de index.html, sin descargarla.
+  //    Actualizar = recargar la página.
+  //  - contenido: alguien (otra persona, otra pestaña) guardó un día del mes que está a la
+  //    vista. Actualizar trae esos días sin recargar la página.
+  // Nunca se actualiza sin el click: recargar de prepo podría tirar lo que se está escribiendo.
+  const vigia = {
+    versiones: {},             // clave completa → updated_at ya tenido en cuenta
+    cambios: new Map(),        // día (YYYY-MM-DD) → texto de la base todavía sin traer
+    etagPagina: null,          // huella de index.html cuando se abrió esta pestaña
+    etagDescartado: null,      // "Después" a una versión: no se vuelve a ofrecer esa misma
+    firmaDescartada: '',       // "Después" a unos cambios: no se insiste hasta que haya otros
+    revisando: false,
+    ultimaRevision: 0,
+    ultimaRevisionPagina: 0
+  };
+
+  function firmaDeCambios(){
+    return [...vigia.cambios.keys()].sort().map(d => d + '@' + (vigia.versiones[clientKey(d)] || '')).join('|');
+  }
+  function textoAvisoContenido(){
+    const dias = [...vigia.cambios.keys()].sort().map(fechaCorta);
+    const lista = dias.length > 4 ? dias.slice(0, 4).join(', ') + ` y ${dias.length - 4} más` : dias.join(dias.length === 2 ? ' y ' : ', ');
+    return `Hay cambios nuevos en el calendario (${lista}).`;
+  }
+
+  function mostrarAvisoActualizacion(tipo, etag){
+    tipo = tipo || 'codigo';
+    let barra = document.getElementById('avisoUpdate');
+    if(barra){
+      // El de código manda: recargar la página trae también el contenido nuevo.
+      if(barra.dataset.tipo === 'codigo') return;
+      if(tipo === 'contenido'){ barra.querySelector('.aviso-update-txt').textContent = textoAvisoContenido(); return; }
+      barra.remove();
+    }
+    barra = document.createElement('div');
     barra.id = 'avisoUpdate';
     barra.className = 'aviso-update';
-    barra.innerHTML = '<span>Hay una versión nueva del calendario.</span>';
+    barra.dataset.tipo = tipo;
+    barra.setAttribute('role', 'status');
+    const txt = document.createElement('span');
+    txt.className = 'aviso-update-txt';
+    txt.textContent = tipo === 'codigo' ? 'Hay una versión nueva del calendario.' : textoAvisoContenido();
     const btn = document.createElement('button');
     btn.type = 'button'; btn.className = 'btn primary small'; btn.textContent = 'Actualizar';
-    btn.addEventListener('click', ()=> location.reload());
+    btn.addEventListener('click', async ()=>{
+      btn.disabled = true; btn.textContent = 'Actualizando…';
+      if(tipo === 'codigo'){
+        // Lo que esté esperando para guardarse sale antes de recargar.
+        try{ await flushSave(); }catch(e){ /* se recarga igual: el cache local lo conserva */ }
+        location.reload();
+        return;
+      }
+      await traerCambiosDeContenido();
+      barra.remove();
+    });
     const cerrar = document.createElement('button');
     cerrar.type = 'button'; cerrar.className = 'btn ghost small'; cerrar.textContent = 'Después';
-    cerrar.addEventListener('click', ()=> barra.remove());
-    barra.appendChild(btn); barra.appendChild(cerrar);
+    cerrar.addEventListener('click', ()=>{
+      if(tipo === 'codigo') vigia.etagDescartado = etag || vigia.etagDescartado;
+      else vigia.firmaDescartada = firmaDeCambios();
+      barra.remove();
+    });
+    barra.appendChild(txt); barra.appendChild(btn); barra.appendChild(cerrar);
     document.body.appendChild(barra);
+  }
+
+  // ¿Cambió index.html en el servidor desde que se abrió esta pestaña? HEAD no pasa por el
+  // service worker (solo atiende GET) y no baja los ~700 KB de la página.
+  async function revisarVersionPagina(){
+    vigia.ultimaRevisionPagina = Date.now();
+    try{
+      const r = await fetch('/index.html', { method:'HEAD', cache:'no-store' });
+      const etag = r.ok ? (r.headers.get('etag') || r.headers.get('last-modified')) : null;
+      if(!etag) return;
+      if(vigia.etagPagina === null){ vigia.etagPagina = etag; return; }
+      if(etag !== vigia.etagPagina && etag !== vigia.etagDescartado) mostrarAvisoActualizacion('codigo', etag);
+    }catch(e){ /* sin red: se vuelve a probar en la próxima vuelta */ }
+  }
+
+  // Lo llama loadMonth apenas leyó el mes de la base: desde acá, lo que cambie en esos días
+  // es nuevo para esta pestaña.
+  async function lineaDeBaseVersiones(dias){
+    try{
+      const v = await Data.versiones(dias.map(clientKey));
+      dias.forEach(d => { const fk = clientKey(d); vigia.versiones[fk] = v[fk] || null; vigia.cambios.delete(d); });
+    }catch(e){ /* sin línea de base: la toma la próxima revisión */ }
+  }
+
+  function diasAVigilar(){ return Object.keys(monthData).filter(k => /^\d{4}-\d{2}-\d{2}$/.test(k)); }
+
+  async function revisarCambiosDeContenido(){
+    // Con un guardado propio esperando o en camino, la base cambia por nosotros mismos y la
+    // versión de trabajo todavía no se actualizó: sería un falso aviso.
+    if(vigia.revisando || pendingSave || Object.keys(colaPorDia).length) return;
+    const dias = diasAVigilar();
+    if(!dias.length) return;
+    vigia.revisando = true;
+    vigia.ultimaRevision = Date.now();
+    try{
+      const versiones = await Data.versiones(dias.map(clientKey));
+      const movidos = [];
+      dias.forEach(d=>{
+        const fk = clientKey(d), v = versiones[fk] || null;
+        if(!(fk in vigia.versiones)){ vigia.versiones[fk] = v; return; } // primera vez que se mira
+        if(vigia.versiones[fk] !== v) movidos.push(d);
+      });
+      if(!movidos.length) return;
+      // Puede ser un guardado propio (o uno de esta pestaña que salió por otro camino): se
+      // trae el texto de esos días, que son pocos, y se compara con lo que ya se tiene.
+      const textos = await Data.getMany(movidos.map(clientKey));
+      if(pendingSave || Object.keys(colaPorDia).length) return; // se guardó algo mientras tanto
+      movidos.forEach(d=>{
+        const fk = clientKey(d);
+        vigia.versiones[fk] = versiones[fk] || null;
+        const texto = textos[fk] == null ? null : textos[fk];
+        const base = basesDia[fk] == null ? null : basesDia[fk];
+        if(texto === base){ vigia.cambios.delete(d); return; }
+        // Lo mismo que hay en memoria (un "publicado" que esta pestaña también marcó, por
+        // ejemplo): se toma como versión de trabajo sin molestar a nadie.
+        const remoto = parsearDia(texto);
+        if(remoto && monthData[d] && igualesJSON(remoto, monthData[d])){ fijarBase(d, texto); vigia.cambios.delete(d); return; }
+        vigia.cambios.set(d, texto);
+      });
+      if(vigia.cambios.size && firmaDeCambios() !== vigia.firmaDescartada) mostrarAvisoActualizacion('contenido');
+    }catch(e){ /* sin red o sin sesión: se vuelve a probar en la próxima vuelta */ }
+    finally{ vigia.revisando = false; }
+  }
+
+  // Trae los días que cambiaron y los pone en pantalla. Si en esta pestaña había algo sin
+  // guardar en uno de esos días, se junta con lo nuevo (igual que al guardar con versión).
+  async function traerCambiosDeContenido(){
+    try{ await flushSave(); }catch(e){ /* si no salió, se junta abajo */ }
+    const dias = [...vigia.cambios.keys()].filter(d => d in monthData);
+    vigia.cambios.clear();
+    if(!dias.length) return;
+    let textos;
+    try{ textos = await Data.getMany(dias.map(clientKey)); }
+    catch(e){ showToast('No se pudieron traer los cambios. Probá de nuevo en un momento.'); return; }
+    const conLoNuestro = [];
+    dias.forEach(d=>{
+      const fk = clientKey(d);
+      const texto = textos[fk] == null ? null : textos[fk];
+      const remoto = parsearDia(texto);
+      if(!remoto) return;
+      const base = parsearDia(basesDia[fk] == null ? null : basesDia[fk]);
+      const local = monthData[d];
+      let nuevo = remoto;
+      if(local && base && !igualesJSON(local, base)){
+        nuevo = mezclarDia(base, local, remoto);
+        if(!igualesJSON(nuevo, remoto)) conLoNuestro.push(d);
+      }
+      if(local) aplicarEnLugar(local, nuevo); else monthData[d] = nuevo;
+      fijarBase(d, texto);
+      if(texto !== null) cacheLocal(fk, texto);
+    });
+    for(const d of conLoNuestro) await saveDayNow(d);
+    ultimaLecturaMes = Date.now();
+    lineaDeBaseVersiones(dias);
+    renderCalendar();
+    if(openDate && $('dayOverlay').classList.contains('open')) renderDayPanelItems(openDate);
+    showToast('Listo: el calendario está al día.');
+  }
+
+  function iniciarVigilancia(){
+    const vuelta = (forzar)=>{
+      if(document.hidden) return;
+      const ahora = Date.now();
+      if(forzar || ahora - vigia.ultimaRevision > 15000) revisarCambiosDeContenido();
+      if(ahora - vigia.ultimaRevisionPagina > 3 * 60 * 1000) revisarVersionPagina();
+    };
+    revisarVersionPagina(); // la huella de la página que se está usando
+    setInterval(()=> vuelta(true), 45000);
+    document.addEventListener('visibilitychange', ()=>{ if(!document.hidden) vuelta(false); });
+    window.addEventListener('focus', ()=> vuelta(false));
   }
 
   // ---------- init ----------
@@ -14268,6 +14439,9 @@
       if(vistaActual === 'mes') await releerMesSiQuedoViejo();
       revisarProgramados();
     });
+    // Aviso con "Actualizar" cuando hay una versión nueva de la página o cambios de otra
+    // persona en el mes (ver "avisos de actualización").
+    iniciarVigilancia();
   })();
 })();
 </script>
