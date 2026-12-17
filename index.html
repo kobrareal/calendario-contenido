@@ -2864,8 +2864,8 @@
         <button class="btn ghost icon-only solo-admin" id="notifBtn" title="Novedades de tus clientes"><i class="fa-solid fa-bell"></i><span class="label">Novedades de tus clientes</span></button>
       </div>
       <button class="btn ghost icon-only admin-only" id="saveNowBtn" title="Forzar el guardado ahora, sin esperar"><i class="fa-solid fa-floppy-disk"></i><span class="label">Guardar ahora, sin esperar</span></button>
-      <button class="btn ghost icon-only admin-only" id="undoBtn" title="Deshacer último cambio" disabled><i class="fa-solid fa-undo"></i><span class="label">Deshacer el último cambio</span></button>
-      <button class="btn ghost icon-only admin-only" id="redoBtn" title="Rehacer último cambio deshecho" disabled><i class="fa-solid fa-redo"></i><span class="label">Rehacer lo que deshiciste</span></button>
+      <button class="btn ghost icon-only admin-only" id="undoBtn" title="Deshacer último cambio (Ctrl+Z)" disabled><i class="fa-solid fa-undo"></i><span class="label">Deshacer el último cambio</span></button>
+      <button class="btn ghost icon-only admin-only" id="redoBtn" title="Rehacer último cambio deshecho (Ctrl+Alt+Z)" disabled><i class="fa-solid fa-redo"></i><span class="label">Rehacer lo que deshiciste</span></button>
       <button class="btn ghost icon-only admin-only solo-admin" id="generateMonthBtn" title="Rellenar el mes automáticamente con ángulos"><i class="fa-solid fa-dice"></i><span class="label">Rellenar el mes automáticamente</span></button>
       <button class="btn ghost icon-only" id="statsBtn" title="Estadísticas del mes"><i class="fa-solid fa-chart-pie"></i><span class="label">Ver estadísticas de este mes</span></button>
       <button class="btn ghost icon-only" id="searchBtn" title="Buscar posts por palabra clave o ángulo"><i class="fa-solid fa-magnifying-glass"></i><span class="label">Buscar posts por palabra o ángulo</span></button>
@@ -4224,7 +4224,8 @@
     t.classList.toggle('aviso', aviso);
     t.classList.add('show');
     clearTimeout(t._timer);
-    t._timer = setTimeout(()=>t.classList.remove('show'), aviso ? 6500 : 2200);
+    const dura = (opciones && opciones.duracion) || (aviso ? 6500 : 2200);
+    t._timer = setTimeout(()=>t.classList.remove('show'), dura);
   }
 
   // ---------- datos (a través del servidor) ----------
@@ -5038,39 +5039,134 @@
   }
   function snapshotOf(key){ return monthData[key] ? JSON.parse(JSON.stringify(monthData[key])) : null; }
 
+  // Qué fue lo que cambió entre dos versiones de un día, en palabras: "cambio de horario de
+  // «X» (19:00 → 17:00)". Se saca comparando las dos versiones y no anotándolo en cada lugar
+  // que guarda un deshacer (son más de treinta): así cualquier acción, también las que se
+  // sumen después, se describe sola.
+  function queSeDeshace(key, antes, despues){
+    const fecha = fechaCorta(key);
+    const lista = d => [...(((d || {}).feed) || []), ...(((d || {}).stories) || [])].filter(x => x && x.id);
+    const esStory = (d, id) => (((d || {}).stories) || []).some(x => x && x.id === id);
+    const A = new Map(lista(antes).map(x => [x.id, x]));
+    const B = new Map(lista(despues).map(x => [x.id, x]));
+    const nombre = it => `«${nombreDePosteo(it)}»`;
+    const tipo = (d, it) => esStory(d, it.id) ? 'story' : etiquetaKind(it.kind).toLowerCase();
+    const agregados = [...B.values()].filter(x => !A.has(x.id));
+    const borrados = [...A.values()].filter(x => !B.has(x.id));
+    const cambiados = [...B.values()].filter(x => A.has(x.id) && !igualesJSON(A.get(x.id), x));
+    // Un posteo que pasó del feed a las stories (o al revés) sigue siendo el mismo.
+    const cambioDeLista = [...B.values()].filter(x => A.has(x.id) && esStory(antes, x.id) !== esStory(despues, x.id));
+
+    if(borrados.length && !agregados.length && !cambiados.length){
+      if(!B.size && borrados.length > 1) return `vaciar el día ${fecha} (${borrados.length} posteos)`;
+      return borrados.length === 1 ? `borrar ${nombre(borrados[0])} del ${fecha}` : `borrar ${borrados.length} posteos del ${fecha}`;
+    }
+    if(agregados.length && !borrados.length && !cambiados.length){
+      return agregados.length === 1 ? `agregar ${tipo(despues, agregados[0])} ${nombre(agregados[0])} el ${fecha}` : `agregar ${agregados.length} posteos el ${fecha}`;
+    }
+    if(cambioDeLista.length === 1 && cambiados.length === 1 && !agregados.length && !borrados.length){
+      const it = cambioDeLista[0];
+      return `pasar ${nombre(A.get(it.id))} a ${esStory(despues, it.id) ? 'story' : etiquetaKind(it.kind).toLowerCase()}`;
+    }
+    if(cambiados.length && !agregados.length && !borrados.length){
+      const campos = it => { const a = A.get(it.id); return [...new Set([...Object.keys(a), ...Object.keys(it)])].filter(k => !igualesJSON(a[k], it[k])); };
+      if(cambiados.length > 1){
+        const todos = new Set(cambiados.flatMap(campos));
+        if(todos.size === 1 && todos.has('orden')) return `reordenar los posteos del ${fecha}`;
+        if(todos.size === 1 && todos.has('time')) return `cambiar el horario de ${cambiados.length} posteos del ${fecha}`;
+        return `cambios en ${cambiados.length} posteos del ${fecha}`;
+      }
+      const it = cambiados[0], a = A.get(it.id), c = campos(it);
+      const quien = nombre(a);
+      // El thumb acompaña a la portada y a los archivos: solo no dice qué pasó.
+      const sinThumb = c.filter(k => k !== 'thumb');
+      const uno = sinThumb.length === 1 ? sinThumb[0] : (c.length === 1 ? c[0] : null);
+      const est = s => (ESTADOS[s] && ESTADOS[s].label) || s || 'sin estado';
+      switch(uno){
+        case 'time': return `cambio de horario de ${quien} (${a.time || 'sin horario'} → ${it.time || 'sin horario'}) del ${fecha}`;
+        case 'status': return `cambio de estado de ${quien}: ${est(a.status)} → ${est(it.status)}`;
+        case 'angle': case 'angles': return `cambio de ángulo de ${quien}`;
+        case 'title': return `cambio de título: ${quien} → «${nombreDePosteo(it)}»`;
+        case 'text': return `cambio de copy de ${quien}`;
+        case 'thumb': case 'portada': return `cambio de portada de ${quien}`;
+        case 'media': return `cambio de archivos de ${quien}`;
+        case 'programar': return `${it.programar ? 'activar' : 'desactivar'} la publicación automática de ${quien}`;
+        case 'kind': return `cambio de tipo de ${quien}: ${etiquetaKind(a.kind)} → ${etiquetaKind(it.kind)}`;
+        case 'hideFromPreview': return `${it.hideFromPreview ? 'ocultar' : 'mostrar'} ${quien} en la vista previa del feed`;
+        case 'colaboradores': return `cambio de colaboradores de ${quien}`;
+        case 'approval': return `cambio de aprobación de ${quien}`;
+        case 'orden': return `reordenar los posteos del ${fecha}`;
+      }
+      if(c.includes('angle') && c.includes('angles') && c.length === 2) return `cambio de ángulo de ${quien}`;
+      if(c.includes('portada') || (c.includes('media') && c.length <= 3)) return `cambio de archivos de ${quien}`;
+      return `cambios en ${quien} del ${fecha}`;
+    }
+    if(agregados.length || borrados.length || cambiados.length){
+      const partes = [];
+      if(agregados.length) partes.push(`${agregados.length} agregado${agregados.length === 1 ? '' : 's'}`);
+      if(borrados.length) partes.push(`${borrados.length} borrado${borrados.length === 1 ? '' : 's'}`);
+      if(cambiados.length) partes.push(`${cambiados.length} cambiado${cambiados.length === 1 ? '' : 's'}`);
+      return `cambios en el ${fecha} (${partes.join(', ')})`;
+    }
+    return `un cambio del ${fecha}`;
+  }
+
   async function undoLast(){
     const item = undoStack.pop();
-    if(!item){ updateUndoRedoBtns(); return; }
-    redoStack.push({key: item.key, next: snapshotOf(item.key)});
+    if(!item){ updateUndoRedoBtns(); showToast('No hay nada para deshacer'); return; }
+    const ahora = snapshotOf(item.key);
+    const que = queSeDeshace(item.key, item.prev, ahora);
+    redoStack.push({key: item.key, next: ahora});
     if(redoStack.length > 15) redoStack.shift();
     monthData[item.key] = item.prev || {feed:[], stories:[]};
     await saveDayNow(item.key);
     updateUndoRedoBtns();
     renderCalendar();
     if(openDate === item.key && $('dayOverlay').classList.contains('open')) openDayPanel(item.key);
-    showToast('Se deshizo el último cambio');
+    showToast('↶ Se deshizo: ' + que, { duracion: 4500 });
   }
   async function redoLast(){
     const item = redoStack.pop();
-    if(!item){ updateUndoRedoBtns(); return; }
-    undoStack.push({key: item.key, prev: snapshotOf(item.key)});
+    if(!item){ updateUndoRedoBtns(); showToast('No hay nada para rehacer'); return; }
+    const ahora = snapshotOf(item.key);
+    const que = queSeDeshace(item.key, ahora, item.next);
+    undoStack.push({key: item.key, prev: ahora});
     if(undoStack.length > 15) undoStack.shift();
     monthData[item.key] = item.next || {feed:[], stories:[]};
     await saveDayNow(item.key);
     updateUndoRedoBtns();
     renderCalendar();
     if(openDate === item.key && $('dayOverlay').classList.contains('open')) openDayPanel(item.key);
-    showToast('Se rehizo el cambio');
+    showToast('↷ Se rehizo: ' + que, { duracion: 4500 });
   }
   $('undoBtn').addEventListener('click', undoLast);
   $('redoBtn').addEventListener('click', redoLast);
+  // Al pasar el mouse, el botón ya dice qué va a deshacer o rehacer.
+  $('undoBtn').addEventListener('mouseenter', ()=>{
+    const u = undoStack[undoStack.length - 1];
+    $('undoBtn').title = u ? `Deshacer: ${queSeDeshace(u.key, u.prev, monthData[u.key])} (Ctrl+Z)` : 'Deshacer último cambio (Ctrl+Z)';
+  });
+  $('redoBtn').addEventListener('mouseenter', ()=>{
+    const r = redoStack[redoStack.length - 1];
+    $('redoBtn').title = r ? `Rehacer: ${queSeDeshace(r.key, monthData[r.key], r.next)} (Ctrl+Alt+Z)` : 'Rehacer último cambio deshecho (Ctrl+Alt+Z)';
+  });
+  // Ctrl+Z deshace; Ctrl+Alt+Z (y también Ctrl+Y o Ctrl+Shift+Z) rehace.
+  // Escribiendo en un campo de texto, Ctrl+Z es el deshacer del texto de siempre: antes se
+  // llevaba puesto el último cambio del calendario mientras uno corregía una palabra del copy.
   document.addEventListener('keydown', (e)=>{
     if(IS_READONLY) return;
     const mod = e.ctrlKey || e.metaKey;
     if(!mod) return;
-    const k = e.key.toLowerCase();
-    if(k==='z' && !e.shiftKey){ e.preventDefault(); undoLast(); }
-    else if(k==='y' || (k==='z' && e.shiftKey)){ e.preventDefault(); redoLast(); }
+    // e.code y no solo e.key: con Alt (o Option en Mac) la Z puede llegar como otro carácter.
+    const z = e.code === 'KeyZ' || e.key.toLowerCase() === 'z';
+    const y = e.code === 'KeyY' || e.key.toLowerCase() === 'y';
+    if(!z && !y) return;
+    const t = e.target;
+    const escribiendo = t && (t.isContentEditable || t.tagName === 'TEXTAREA' ||
+      (t.tagName === 'INPUT' && !/^(checkbox|radio|button|submit|file|range|color)$/i.test(t.type || '')));
+    if(escribiendo) return;
+    if(z && !e.altKey && !e.shiftKey){ e.preventDefault(); undoLast(); }
+    else if((z && (e.altKey || e.shiftKey)) || (y && !e.altKey)){ e.preventDefault(); redoLast(); }
   });
 
   // ---------- month stats (feed angle distribution) ----------
@@ -6420,7 +6516,13 @@
 
     // Mueve el horario `pasos` lugares. Sin horario previo arranca en 09:00: hay que partir
     // de algo, y a esa hora cae la mayoría de los posteos.
+    // La hora que había antes del gesto (arrastre, flechas o ×). El que guarda la necesita
+    // para el deshacer: cuando se entera del cambio, item.time ya tiene la hora nueva, y el
+    // deshacer se llevaba una copia del día con la hora nueva (Ctrl+Z no la devolvía).
+    let horaAntes = null;
+    const avisar = ()=>{ const antes = horaAntes; horaAntes = null; alCambiar(antes); };
     const mover = (cual, pasos)=>{
+      if(horaAntes === null) horaAntes = item.time || '';
       if(!hayHora()){ item.time = '09:00'; if(!pasos) return; }
       const p = partes();
       if(cual === 'hora'){
@@ -6471,7 +6573,7 @@
         if(!movio && !hayHora()){ mover(cual, 0); pintar(); movio = true; }
         // Recién acá se guarda y se reordena el día. Hacerlo en cada píxel rearmaría la
         // tarjeta debajo del dedo y cortaría el arrastre por la mitad.
-        if(movio) alCambiar();
+        if(movio) avisar();
       };
       el.addEventListener('pointerup', soltar);
       el.addEventListener('pointercancel', soltar);
@@ -6490,7 +6592,7 @@
         mover(cual, d);
         pintar();
         clearTimeout(tGuardado);
-        tGuardado = setTimeout(alCambiar, 450);
+        tGuardado = setTimeout(avisar, 450);
       });
     };
 
@@ -6499,9 +6601,10 @@
 
     borrar.addEventListener('click', (e)=>{
       e.stopPropagation();
+      if(horaAntes === null) horaAntes = item.time || '';
       item.time = '';
       pintar();
-      alCambiar();
+      avisar();
     });
 
     pintar();
@@ -9405,8 +9508,10 @@
     // Al cambiar la hora el posteo se reordena dentro del día, así que se lo sigue: sin
     // esto la tarjeta saltaba a otro lugar de la lista y la vista se quedaba mirando la que
     // pasó a ocupar su lugar.
-    const timeInput = buildSelectorHorario(item, ()=>{
-      mutateAndRerender(key, ()=>{ monthData[key].feed.sort(compareByTime); });
+    const timeInput = buildSelectorHorario(item, (antes)=>{
+      const nueva = item.time;
+      if(typeof antes === 'string' && antes !== nueva) item.time = antes;
+      mutateAndRerender(key, ()=>{ item.time = nueva; monthData[key].feed.sort(compareByTime); });
       enfocarTarjeta(item.id);
       avisarSiChoca(key, item);
     });
@@ -9764,8 +9869,10 @@
     // al feed con todo lo que tenga escrito.
     const kindToggle = buildSelectorTipo(key, item, true);
 
-    const timeInput = buildSelectorHorario(item, ()=>{
-      mutateAndRerender(key, ()=>{ monthData[key].stories.sort(compareByTime); });
+    const timeInput = buildSelectorHorario(item, (antes)=>{
+      const nueva = item.time;
+      if(typeof antes === 'string' && antes !== nueva) item.time = antes;
+      mutateAndRerender(key, ()=>{ item.time = nueva; monthData[key].stories.sort(compareByTime); });
       enfocarTarjeta(item.id);
     });
 
