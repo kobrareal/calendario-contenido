@@ -504,6 +504,47 @@
   .save-dot.saved{background:var(--ok);}
   .save-dot.error{background:var(--danger);}
   @keyframes pulse{0%,100%{opacity:1;}50%{opacity:.3;}}
+  /* Buscador del encabezado (ver "buscador instantáneo" en el script). */
+  .buscador{position:relative;display:flex;align-items:center;gap:8px;width:250px;height:36px;padding:0 12px;
+    background:var(--surface-2);border:1px solid var(--border);border-radius:999px;
+    transition:border-color .2s, background .2s, width .3s cubic-bezier(.2,.8,.3,1);}
+  .buscador:focus-within{border-color:var(--accent);background:var(--surface-3);width:330px;}
+  .buscador-lupa{color:var(--muted-2);font-size:12.5px;flex:none;}
+  .buscador input{flex:1;min-width:0;height:100%;background:transparent;border:0;outline:0;color:var(--text);font:500 13px 'Manrope',sans-serif;padding:0;}
+  /* El estilo general de los campos (fondo, contorno y halo al enfocar) acá sobra: el borde
+     lo pone la cápsula entera. Con !important porque las reglas del tema van más abajo. */
+  .buscador input, .buscador input:focus, .buscador input:focus-visible{background:transparent!important;outline:0!important;box-shadow:none!important;border:0!important;}
+  .buscador input::placeholder{color:var(--muted-2);}
+  .buscador input::-webkit-search-cancel-button{display:none;}
+  .buscador-atajo{font:500 10px 'IBM Plex Mono',monospace;color:var(--muted-2);border:1px solid var(--border);border-radius:5px;padding:1px 5px;flex:none;}
+  .buscador:focus-within .buscador-atajo{display:none;}
+  .buscador .save-indicator{min-width:0;flex:none;gap:5px;cursor:default;}
+  .buscador .save-indicator #saveText{display:none;}
+  .buscador .save-indicator[data-estado="error"] #saveText,
+  .buscador .save-indicator[data-estado="retrying"] #saveText{display:inline;color:var(--danger);white-space:nowrap;}
+  .buscador-panel{position:absolute;top:calc(100% + 8px);left:0;width:min(540px, 94vw);max-height:min(70vh, 580px);overflow:auto;z-index:80;
+    background:rgba(12,16,20,.97);border:1px solid var(--linea-fuerte, var(--border));border-radius:14px;
+    box-shadow:0 18px 50px rgba(0,0,0,.55);backdrop-filter:blur(14px);padding:6px;}
+  .buscador-panel[hidden]{display:none;}
+  .br-fila{display:grid;grid-template-columns:84px 1fr auto;gap:10px;align-items:start;padding:8px 10px;border-radius:10px;cursor:pointer;}
+  .br-fila.elegida{background:var(--surface-3);}
+  .br-fecha{font:600 11.5px/1.35 'IBM Plex Mono',monospace;color:var(--text);display:flex;flex-direction:column;}
+  .br-fecha span{color:var(--muted-2);font-weight:500;}
+  .br-cuerpo{min-width:0;}
+  .br-titulo{font:600 13px/1.35 'Manrope',sans-serif;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+  .br-sin{color:var(--muted);font-weight:500;}
+  .br-tipo{font:600 9.5px 'IBM Plex Mono',monospace;text-transform:uppercase;color:var(--muted);border:1px solid var(--border);border-radius:5px;padding:0 5px;margin-right:7px;vertical-align:1px;}
+  .br-texto{font:400 12px/1.4 'Manrope',sans-serif;color:var(--muted);margin-top:2px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;}
+  .br-fila mark{background:color-mix(in srgb, var(--accent) 32%, transparent);color:var(--text);border-radius:3px;padding:0 1px;}
+  .br-lado{display:flex;flex-direction:column;align-items:flex-end;gap:5px;padding-top:2px;}
+  .br-estado{font:500 10px 'IBM Plex Mono',monospace;white-space:nowrap;}
+  .br-angulos{display:flex;gap:3px;}
+  .br-angulos i{width:8px;height:8px;border-radius:50%;display:block;}
+  .br-vacio{padding:14px 12px;color:var(--muted);font-size:12.5px;line-height:1.55;}
+  .br-vacio b{color:var(--text);}
+  .br-pie{border-top:1px solid var(--border);margin-top:4px;padding:8px 10px 4px;display:flex;justify-content:space-between;gap:10px;font:500 11px 'IBM Plex Mono',monospace;color:var(--muted-2);}
+  .br-pie button{background:none;border:0;color:var(--accent);font:inherit;cursor:pointer;padding:0;white-space:nowrap;}
+  @media (max-width: 900px){ .buscador, .buscador:focus-within{width:100%;} .buscador-atajo{display:none;} }
 
   /* ---------- layout ---------- */
   .layout{display:grid;grid-template-columns:1fr 320px;gap:24px;align-items:start;}
@@ -2874,7 +2915,16 @@
 
 
     <div class="top-actions">
-      <div class="save-indicator"><span class="save-dot" id="saveDot"></span><span id="saveText">al día</span></div>
+      <!-- Buscador instantáneo. El punto de guardado vive adentro, a la derecha: antes ocupaba
+           este lugar con el texto "al día"; ahora el estado se ve en el color del punto (y
+           el texto aparece solo si falla el guardado). -->
+      <div class="buscador" id="buscador">
+        <i class="fa-solid fa-magnifying-glass buscador-lupa"></i>
+        <input type="search" id="buscadorInput" placeholder="Buscar contenido…" autocomplete="off" spellcheck="false" aria-label="Buscar contenido en el calendario" title="Buscar en títulos, copys, notas y ángulos (Ctrl+K)">
+        <kbd class="buscador-atajo">Ctrl K</kbd>
+        <span class="save-indicator" id="saveIndicator" title="Todo guardado"><span class="save-dot" id="saveDot"></span><span id="saveText">al día</span></span>
+        <div class="buscador-panel" id="buscadorPanel" role="listbox" hidden></div>
+      </div>
       <!-- El panel se arma al abrirlo; en la barra queda solo la campanita con su contador. -->
       <div class="notif-wrap admin-only">
         <button class="btn ghost icon-only solo-admin" id="notifBtn" title="Novedades de tus clientes"><i class="fa-solid fa-bell"></i><span class="label">Novedades de tus clientes</span></button>
@@ -2884,7 +2934,7 @@
       <button class="btn ghost icon-only admin-only" id="redoBtn" title="Rehacer último cambio deshecho (Ctrl+Alt+Z)" disabled><i class="fa-solid fa-redo"></i><span class="label">Rehacer lo que deshiciste</span></button>
       <button class="btn ghost icon-only admin-only solo-admin" id="generateMonthBtn" title="Rellenar el mes automáticamente con ángulos"><i class="fa-solid fa-dice"></i><span class="label">Rellenar el mes automáticamente</span></button>
       <button class="btn ghost icon-only" id="statsBtn" title="Estadísticas del mes"><i class="fa-solid fa-chart-pie"></i><span class="label">Ver estadísticas de este mes</span></button>
-      <button class="btn ghost icon-only" id="searchBtn" title="Buscar posts por palabra clave o ángulo"><i class="fa-solid fa-magnifying-glass"></i><span class="label">Buscar posts por palabra o ángulo</span></button>
+      <button class="btn ghost icon-only" id="searchBtn" style="display:none" title="Buscar posts por palabra clave o ángulo"><i class="fa-solid fa-magnifying-glass"></i><span class="label">Buscar posts por palabra o ángulo</span></button>
       <button class="btn ghost icon-only" id="exportBtn" title="Exportar mes como imagen"><i class="fa-solid fa-download"></i><span class="label">Descargar el mes como imagen</span></button>
       <button class="btn ghost icon-only" id="agenteBtn" title="Asistente: analiza tu mes, da consejos y propone contenido"><i class="fa-solid fa-wand-magic-sparkles"></i><span class="label">Asistente de contenido</span></button>
       <button class="btn ghost icon-only admin-only" id="trashBtn" title="Papelera: lo eliminado en los últimos 7 días"><i class="fa-solid fa-trash-can"></i><span class="label">Papelera: lo borrado en 7 días</span></button>
@@ -4231,6 +4281,8 @@
     else if(state==='retrying'){ dot.classList.add('saving'); txt.textContent = 'reintentando…'; }
     else if(state==='error'){ dot.classList.add('error'); txt.textContent = 'error al guardar'; }
     else { txt.textContent = 'al día'; }
+    const caja = $('saveIndicator');
+    if(caja){ caja.dataset.estado = state || ''; caja.title = state ? 'Guardado: ' + txt.textContent : 'Todo guardado'; }
   }
 
   function showToast(msg, opciones){
@@ -13410,6 +13462,264 @@
   }
 
   $('runSearchBtn').addEventListener('click', runSearch);
+
+  // ---------- buscador instantáneo (en el encabezado) ----------
+  // Responde con cada letra, sin botón "Buscar": filtra un índice que ya está en memoria.
+  // Lo que está cargado (el mes o la semana a la vista) se busca directo en monthData, con lo
+  // último aunque todavía no se haya guardado. El resto sale de un índice liviano que arma el
+  // servidor sin miniaturas (accion 'indice'): se pide al enfocar el buscador por primera vez,
+  // y mientras llega ya se puede buscar en lo cargado.
+  const MESES_ATRAS_BUSCADOR = 12, MESES_ADELANTE_BUSCADOR = 6, MAX_RESULTADOS_BUSCADOR = 40;
+  const DIAS_CORTOS = ['dom','lun','mar','mié','jue','vie','sáb'];
+  const buscador = { remoto: new Map(), cargando: false, cargadoEn: 0, pendientes: 0, resultados: [], elegido: 0 };
+
+  function mesesDelBuscador(){
+    const out = [];
+    for(let i = -MESES_ATRAS_BUSCADOR; i <= MESES_ADELANTE_BUSCADOR; i++){
+      const d = new Date(today.getFullYear(), today.getMonth() + i, 1);
+      out.push({ y: d.getFullYear(), m: d.getMonth(), cerca: Math.abs(i) });
+    }
+    // Primero los meses más cercanos a hoy: es donde más se busca.
+    return out.sort((a, b) => a.cerca - b.cerca);
+  }
+
+  async function cargarIndiceBuscador(){
+    if(buscador.cargando) return;
+    if(buscador.cargadoEn && Date.now() - buscador.cargadoEn < 3 * 60 * 1000) return;
+    buscador.cargando = true;
+    const meses = mesesDelBuscador();
+    buscador.pendientes = meses.length;
+    actualizarBuscador();
+    let siguiente = 0;
+    const trabajador = async ()=>{
+      while(siguiente < meses.length){
+        const { y, m } = meses[siguiente++];
+        const keys = [];
+        for(let d = 1; d <= new Date(y, m + 1, 0).getDate(); d++) keys.push(dateKey(y, m, d));
+        try{
+          const r = await Data.llamar({ accion: 'indice', keys: keys.map(clientKey) });
+          const idx = (r && r.indice) || {};
+          keys.forEach(k => buscador.remoto.set(k, idx[clientKey(k)] || []));
+        }catch(e){ /* ese mes queda sin indexar: se reintenta la próxima vez que se enfoque */ }
+        buscador.pendientes--;
+        if(!$('buscadorPanel').hidden) actualizarBuscador();
+      }
+    };
+    await Promise.all([trabajador(), trabajador(), trabajador(), trabajador()]);
+    buscador.cargando = false;
+    buscador.cargadoEn = Date.now();
+    if(!$('buscadorPanel').hidden) actualizarBuscador();
+  }
+
+  function filasDelBuscador(){
+    const filas = [], enMemoria = new Set();
+    Object.keys(monthData).forEach(k => {
+      if(!/^\d{4}-\d{2}-\d{2}$/.test(k)) return;
+      enMemoria.add(k);
+      const e = monthData[k] || {};
+      (e.feed || []).forEach(it => filas.push({ key: k, lista: 'feed', it }));
+      (e.stories || []).forEach(it => filas.push({ key: k, lista: 'stories', it }));
+    });
+    buscador.remoto.forEach((lista, k) => {
+      if(enMemoria.has(k)) return;
+      lista.forEach(it => filas.push({ key: k, lista: it.lista, it }));
+    });
+    return filas;
+  }
+
+  function textoBuscable(f){
+    const it = f.it;
+    const angs = idsAngulos(it).map(id => (angleById(id) || {}).name || '').join(' ');
+    const tipo = f.lista === 'stories' ? 'story historia' : etiquetaKind(it.kind);
+    const est = (ESTADOS[it.status] && ESTADOS[it.status].label) || '';
+    const [, m, d] = f.key.split('-');
+    return sinTildes([it.title, it.text, it.context, angs, tipo, est, it.time, `${+d}/${+m}`].join(' \n '));
+  }
+
+  function buscarContenido(consulta){
+    const palabras = sinTildes(consulta).split(/\s+/).filter(Boolean);
+    if(!palabras.length) return [];
+    const hoy = new Date(claveDeHoy()).getTime();
+    const out = [];
+    filasDelBuscador().forEach(f => {
+      const todo = textoBuscable(f);
+      if(!palabras.every(p => todo.includes(p))) return;
+      // Lo que aparece en el título pesa más que lo que aparece en el copy.
+      const titulo = sinTildes(f.it.title || '');
+      let puntos = 0;
+      palabras.forEach(p => { if(titulo.includes(p)) puntos += titulo.startsWith(p) ? 4 : 3; });
+      out.push({ f, puntos, distancia: Math.abs(new Date(f.key).getTime() - hoy) });
+    });
+    // Entre los que pesan igual, los más cercanos a hoy (para adelante o para atrás).
+    out.sort((a, b) => (b.puntos - a.puntos) || (a.distancia - b.distancia) || compareByTime(a.f.it, b.f.it));
+    return out;
+  }
+
+  // Marca las palabras buscadas sin importar tildes ni mayúsculas: "camion" marca "Camión".
+  function resaltarBusqueda(texto, palabras){
+    const orig = String(texto || '');
+    let norm = '';
+    const mapa = [];
+    for(let i = 0; i < orig.length; i++){
+      const n = sinTildes(orig[i]);
+      for(let j = 0; j < n.length; j++){ norm += n[j]; mapa.push(i); }
+    }
+    const marcas = new Array(orig.length).fill(false);
+    palabras.forEach(p => {
+      let desde = 0, at;
+      while(p && (at = norm.indexOf(p, desde)) >= 0){
+        for(let k = at; k < at + p.length; k++) marcas[mapa[k]] = true;
+        desde = at + p.length;
+      }
+    });
+    let html = '', abierto = false;
+    for(let i = 0; i < orig.length; i++){
+      if(marcas[i] !== abierto){ html += marcas[i] ? '<mark>' : '</mark>'; abierto = marcas[i]; }
+      html += escapeHtml(orig[i]);
+    }
+    return html + (abierto ? '</mark>' : '');
+  }
+
+  // El pedazo del copy donde aparece lo buscado, no siempre el principio.
+  function fragmentoBusqueda(texto, palabras, largo){
+    const t = String(texto || '').replace(/\s+/g, ' ').trim();
+    if(!t) return '';
+    const n = sinTildes(t);
+    let at = -1;
+    palabras.forEach(p => { const i = n.indexOf(p); if(i >= 0 && (at < 0 || i < at)) at = i; });
+    const ini = (at < 0 || t.length <= largo) ? 0 : Math.max(0, at - 35);
+    return (ini > 0 ? '…' : '') + t.slice(ini, ini + largo) + (ini + largo < t.length ? '…' : '');
+  }
+
+  function actualizarBuscador(){
+    const panel = $('buscadorPanel');
+    const consulta = $('buscadorInput').value.trim();
+    const palabras = sinTildes(consulta).split(/\s+/).filter(Boolean);
+    const cargando = buscador.pendientes > 0
+      ? `<span>buscando en otros meses… (${mesesDelBuscador().length - buscador.pendientes}/${mesesDelBuscador().length})</span>` : '';
+    if(!palabras.length){
+      buscador.resultados = [];
+      panel.innerHTML = `<div class="br-vacio">Escribí y aparecen los posteos al toque: busca en títulos, copys, notas, ángulos, estado y fecha (ej. <b>18/12</b>), de los últimos ${MESES_ATRAS_BUSCADOR} meses y los próximos ${MESES_ADELANTE_BUSCADOR}.<br>↑ ↓ para elegir, Enter para abrir, Esc para cerrar.</div>` +
+        (cargando ? `<div class="br-pie">${cargando}<span></span></div>` : '');
+      return;
+    }
+    const todos = buscarContenido(consulta);
+    buscador.resultados = todos.slice(0, MAX_RESULTADOS_BUSCADOR);
+    buscador.elegido = Math.min(buscador.elegido, Math.max(0, buscador.resultados.length - 1));
+    const filas = buscador.resultados.map((r, i) => {
+      const { key, lista, it } = r.f;
+      const [y, m, d] = key.split('-').map(Number);
+      const fecha = new Date(y, m - 1, d);
+      const anio = y !== today.getFullYear() ? `/${String(y).slice(2)}` : '';
+      const tipo = lista === 'stories' ? 'Story' : etiquetaKind(it.kind);
+      // Sin título, el renglón de arriba muestra el pedazo del copy (y no se repite abajo).
+      const copy = it.text || it.context || '';
+      const titulo = it.title ? resaltarBusqueda(it.title, palabras)
+        : copy ? `<span class="br-sin">${resaltarBusqueda(fragmentoBusqueda(copy, palabras, 90), palabras)}</span>`
+        : `<span class="br-sin">${escapeHtml(nombreDePosteo(it))}</span>`;
+      const cuerpo = it.title ? fragmentoBusqueda(copy, palabras, 120) : '';
+      const est = ESTADOS[it.status];
+      const puntos = idsAngulos(it).map(angleById).filter(Boolean)
+        .map(a => `<i style="background:${escapeHtml(a.color || '#888')}" title="${escapeHtml(a.name)}"></i>`).join('');
+      return `<div class="br-fila${i === buscador.elegido ? ' elegida' : ''}" data-i="${i}" role="option">
+        <div class="br-fecha">${DIAS_CORTOS[fecha.getDay()]} ${d}/${m}${anio}<span>${escapeHtml(it.time || '')}</span></div>
+        <div class="br-cuerpo"><div class="br-titulo"><span class="br-tipo">${tipo}</span>${titulo}</div>${cuerpo ? `<div class="br-texto">${resaltarBusqueda(cuerpo, palabras)}</div>` : ''}</div>
+        <div class="br-lado">${est ? `<span class="br-estado" style="color:${est.color}">${escapeHtml(est.corto || est.label)}</span>` : ''}<span class="br-angulos">${puntos}</span></div>
+      </div>`;
+    }).join('');
+    const cuantos = todos.length > MAX_RESULTADOS_BUSCADOR ? `${MAX_RESULTADOS_BUSCADOR} de ${todos.length} resultados` : `${todos.length} resultado${todos.length === 1 ? '' : 's'}`;
+    panel.innerHTML = (filas || `<div class="br-vacio">Nada con «${escapeHtml(consulta)}»${buscador.pendientes ? ' todavía' : ''}.</div>`) +
+      `<div class="br-pie"><span>${todos.length ? cuantos : ''}${cargando ? (todos.length ? ' · ' : '') + cargando : ''}</span><button type="button" class="br-avanzada" title="Buscar por ángulo y en los meses que elijas">Búsqueda avanzada</button></div>`;
+  }
+
+  function abrirBuscador(){
+    $('buscadorPanel').hidden = false;
+    actualizarBuscador();
+    cargarIndiceBuscador();
+  }
+  function cerrarBuscador(){ $('buscadorPanel').hidden = true; }
+
+  async function irAResultado(r){
+    if(!r) return;
+    const { key } = r.f, id = r.f.it.id;
+    cerrarBuscador();
+    $('buscadorInput').blur();
+    const [y, m, d] = key.split('-').map(Number);
+    if(!(monthData[key] && y === viewYear && m - 1 === viewMonth)){
+      await flushSave();
+      const fecha = new Date(y, m - 1, d);
+      viewYear = y; viewMonth = m - 1;
+      if(vistaActual === 'dia') diaActual = fecha;
+      else if(vistaActual === 'semana') inicioSemana = lunesDe(fecha);
+      await loadMonth();
+      if(vistaActual !== 'mes') await cargarSemana();
+      sincronizarSelectorDia();
+      renderCalendar();
+    }
+    if(id) abrirPosteo(key, id); else openDayPanel(key);
+  }
+
+  $('buscadorInput').addEventListener('focus', abrirBuscador);
+  $('buscadorInput').addEventListener('input', ()=>{
+    buscador.elegido = 0;
+    $('buscadorPanel').hidden = false;
+    actualizarBuscador();
+    // Por si el foco llegó sin evento (pestaña en segundo plano, autocompletado).
+    cargarIndiceBuscador();
+  });
+  $('buscadorInput').addEventListener('keydown', (e)=>{
+    if(e.key === 'ArrowDown' || e.key === 'ArrowUp'){
+      e.preventDefault();
+      const n = buscador.resultados.length;
+      if(!n) return;
+      buscador.elegido = (buscador.elegido + (e.key === 'ArrowDown' ? 1 : -1) + n) % n;
+      $('buscadorPanel').querySelectorAll('.br-fila').forEach((f, i) => f.classList.toggle('elegida', i === buscador.elegido));
+      const el = $('buscadorPanel').querySelector('.br-fila.elegida');
+      if(el) el.scrollIntoView({ block: 'nearest' });
+    }else if(e.key === 'Enter'){
+      e.preventDefault();
+      irAResultado(buscador.resultados[buscador.elegido]);
+    }else if(e.key === 'Escape'){
+      e.preventDefault();
+      // Sin esto, el Escape también le llega al panel del día y lo cierra.
+      e.stopPropagation();
+      if(e.target.value){ e.target.value = ''; buscador.elegido = 0; actualizarBuscador(); }
+      else { cerrarBuscador(); e.target.blur(); }
+    }
+  });
+  $('buscadorPanel').addEventListener('mousedown', (e)=>{
+    // mousedown y no click: así el campo no pierde el foco antes de que llegue el click.
+    e.preventDefault();
+    if(e.target.closest('.br-avanzada')){
+      const consulta = $('buscadorInput').value.trim();
+      cerrarBuscador();
+      $('searchBtn').click();
+      $('searchKeywordInput').value = consulta;
+      return;
+    }
+    const fila = e.target.closest('.br-fila');
+    if(fila) irAResultado(buscador.resultados[Number(fila.dataset.i)]);
+  });
+  $('buscadorPanel').addEventListener('mousemove', (e)=>{
+    const fila = e.target.closest('.br-fila');
+    if(!fila || Number(fila.dataset.i) === buscador.elegido) return;
+    buscador.elegido = Number(fila.dataset.i);
+    $('buscadorPanel').querySelectorAll('.br-fila').forEach((f, i) => f.classList.toggle('elegida', i === buscador.elegido));
+  });
+  document.addEventListener('mousedown', (e)=>{
+    if(!$('buscadorPanel').hidden && !e.target.closest('#buscador')) cerrarBuscador();
+  });
+  // Ctrl+K (o "/" si no se está escribiendo en otro lado) va directo al buscador.
+  document.addEventListener('keydown', (e)=>{
+    const t = e.target;
+    const escribiendo = t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
+    if(((e.ctrlKey || e.metaKey) && (e.code === 'KeyK' || e.key.toLowerCase() === 'k')) || (e.key === '/' && !escribiendo && !e.ctrlKey && !e.metaKey && !e.altKey)){
+      e.preventDefault();
+      $('buscadorInput').focus();
+      $('buscadorInput').select();
+      abrirBuscador();
+    }
+  });
 
   // ---------- recurring rules (fixed schedule, feed the generator above) ----------
   let recurringRules = [];

@@ -81,6 +81,34 @@ module.exports = async (req, res) => {
       return res.status(200).json({ versiones });
     }
 
+    // Lo justo para el buscador: de cada posteo, sus textos, tipo, hora, ángulos y estado.
+    // Sin miniaturas ni archivos: un mes entero con miniaturas pesa megas, y el buscador
+    // pide más de un año de una vez para responder mientras se escribe.
+    if (accion === 'indice') {
+      const permitidas = (Array.isArray(keys) ? keys : []).filter(k => puedeAcceder(sesion, k)).slice(0, 100);
+      const valores = await leerClaves(sesion, permitidas);
+      const corto = (t, n) => { t = String(t || ''); return t.length > n ? t.slice(0, n) : t; };
+      const indice = {};
+      permitidas.forEach(k => {
+        let dia = null;
+        try { dia = valores[k] ? JSON.parse(valores[k]) : null; } catch (e) { dia = null; }
+        const filas = [];
+        ['feed', 'stories'].forEach(lista => {
+          ((dia && Array.isArray(dia[lista])) ? dia[lista] : []).forEach(it => {
+            if (!it || typeof it !== 'object') return;
+            const angs = Array.isArray(it.angles) && it.angles.length ? it.angles : (it.angle ? [it.angle] : []);
+            filas.push({
+              lista, id: it.id || null, kind: it.kind || null, time: it.time || '',
+              title: corto(it.title, 200), text: corto(it.text, 1500), context: corto(it.context, 400),
+              angles: angs.filter(Boolean), status: it.status || '', programar: !!it.programar
+            });
+          });
+        });
+        indice[k] = filas;
+      });
+      return res.status(200).json({ indice });
+    }
+
     if (accion === 'set') {
       if (!puedeAcceder(sesion, key)) return res.status(403).json({ error: 'Sin permiso para guardar ese dato.' });
       if (typeof value !== 'string') return res.status(400).json({ error: 'El valor tiene que ser texto.' });
