@@ -729,6 +729,22 @@
   .tag[draggable="true"]{cursor:grab;}
   .tag[draggable="true"]:active{cursor:grabbing;}
   .tag.dragging{opacity:.35;}
+  /* Recién movido a otro día y todavía guardándose: el chip ya está en su lugar nuevo pero
+     transparente, y se va rellenando de izquierda a derecha como una barra de carga. Cuando
+     el guardado termina, la barra se completa y el chip vuelve a verse entero. El relleno va
+     debajo del texto (isolation + z-index:-1) para que se siga leyendo. */
+  .tag.guardando, .tag.guardado, .sem-item.guardando, .sem-item.guardado{position:relative;isolation:isolate;}
+  .tag.guardando, .sem-item.guardando{opacity:.5;outline:1px dashed rgba(255,255,255,.45);outline-offset:-1px;}
+  .tag.guardado, .sem-item.guardado{animation:chip-guardado .4s cubic-bezier(.2,.8,.3,1) forwards;}
+  .tag.guardando::before, .tag.guardado::before, .sem-item.guardando::before, .sem-item.guardado::before{
+    content:'';position:absolute;inset:0;z-index:-1;pointer-events:none;border-radius:inherit;
+    background:rgba(255,255,255,.34);transform-origin:left center;
+  }
+  .tag.guardando::before, .sem-item.guardando::before{animation:relleno-guardando 5s cubic-bezier(.12,.75,.25,1) var(--t0,0ms) forwards;}
+  .tag.guardado::before, .sem-item.guardado::before{animation:relleno-guardado .4s cubic-bezier(.2,.8,.3,1) forwards;}
+  @keyframes relleno-guardando{from{transform:scaleX(0);}to{transform:scaleX(.94);}}
+  @keyframes relleno-guardado{from{transform:scaleX(var(--desde,0));opacity:1;}to{transform:scaleX(1);opacity:0;}}
+  @keyframes chip-guardado{from{opacity:.5;}to{opacity:1;}}
   /* La ranura donde va a caer lo que se está arrastrando: una línea sobre el borde de
      arriba o de abajo del posteo de referencia, según de qué lado se suelte. Se dibuja
      encima y no abriendo un hueco: abrir hueco haría saltar la celda entera con cada
@@ -5033,6 +5049,18 @@
     redoStack = []; // a fresh edit invalidates whatever could have been redone
     updateUndoRedoBtns();
   }
+  // Una acción que toca varios días a la vez (mover un posteo de día, reasignar horarios)
+  // se deshace con un solo Ctrl+Z: antes era uno por día, y el primero dejaba el posteo a
+  // medio camino (ya no estaba en el día nuevo, pero tampoco había vuelto al viejo).
+  function pushUndoVarios(keys){
+    const dias = [...new Set(keys)].map(key => ({ key, prev: snapshotOf(key) }));
+    if(!dias.length) return;
+    if(dias.length === 1){ pushUndo(dias[0].key); return; }
+    undoStack.push({ dias });
+    if(undoStack.length > 15) undoStack.shift();
+    redoStack = [];
+    updateUndoRedoBtns();
+  }
   function updateUndoRedoBtns(){
     $('undoBtn').disabled = undoStack.length === 0;
     $('redoBtn').disabled = redoStack.length === 0;
@@ -5111,44 +5139,77 @@
     return `un cambio del ${fecha}`;
   }
 
+  // cambios: [{key, antes, despues}] de una misma acción.
+  function queSeDeshaceVarios(cambios){
+    if(cambios.length === 1) return queSeDeshace(cambios[0].key, cambios[0].antes, cambios[0].despues);
+    const ids = d => new Map([...(((d || {}).feed) || []), ...(((d || {}).stories) || [])].filter(x => x && x.id).map(x => [x.id, x]));
+    // Un posteo que estaba en un día y pasó a otro: es una mudanza.
+    if(cambios.length === 2){
+      const [a, b] = cambios;
+      const sale = (c, otro) => { const A = ids(c.antes), B = ids(c.despues), O = ids(otro.despues);
+        return [...A.values()].filter(x => !B.has(x.id) && O.has(x.id)); };
+      const deA = sale(a, b), deB = sale(b, a);
+      const mudado = deA.length === 1 && !deB.length ? { it: deA[0], de: a.key, a: b.key }
+                   : deB.length === 1 && !deA.length ? { it: deB[0], de: b.key, a: a.key } : null;
+      if(mudado) return `mover «${nombreDePosteo(mudado.it)}» del ${fechaCorta(mudado.de)} al ${fechaCorta(mudado.a)}`;
+    }
+    const tiempos = cambios.map(c => { const A = ids(c.antes), B = ids(c.despues);
+      return [...B.values()].filter(x => A.has(x.id) && A.get(x.id).time !== x.time).length; });
+    const soloHoras = cambios.every(c => { const A = ids(c.antes), B = ids(c.despues);
+      return A.size === B.size && [...B.values()].every(x => A.has(x.id) && igualesJSON(Object.assign({}, A.get(x.id), {time:x.time}), x)); });
+    const total = tiempos.reduce((a, b) => a + b, 0);
+    if(soloHoras && total) return `cambiar el horario de ${total} posteo${total === 1 ? '' : 's'} (${cambios.map(c => fechaCorta(c.key)).join(', ')})`;
+    if(cambios.length === 2) return cambios.map(c => queSeDeshace(c.key, c.antes, c.despues)).join(' y ');
+    const fechas = cambios.map(c => fechaCorta(c.key));
+    const lista = fechas.length > 4 ? fechas.slice(0, 3).join(', ') + ` y ${fechas.length - 3} más` : fechas.join(', ');
+    if(cambios.every(c => !ids(c.despues).size)) return `vaciar ${cambios.length} días (${lista})`;
+    return `cambios en ${cambios.length} días (${lista})`;
+  }
+
   async function undoLast(){
     const item = undoStack.pop();
     if(!item){ updateUndoRedoBtns(); showToast('No hay nada para deshacer'); return; }
-    const ahora = snapshotOf(item.key);
-    const que = queSeDeshace(item.key, item.prev, ahora);
-    redoStack.push({key: item.key, next: ahora});
+    const dias = item.dias || [{ key: item.key, prev: item.prev }];
+    const ahora = dias.map(d => ({ key: d.key, next: snapshotOf(d.key) }));
+    const que = queSeDeshaceVarios(dias.map((d, i) => ({ key: d.key, antes: d.prev, despues: ahora[i].next })));
+    redoStack.push(item.dias ? { dias: ahora } : { key: item.key, next: ahora[0].next });
     if(redoStack.length > 15) redoStack.shift();
-    monthData[item.key] = item.prev || {feed:[], stories:[]};
-    await saveDayNow(item.key);
+    dias.forEach(d => { monthData[d.key] = d.prev || {feed:[], stories:[]}; });
+    // Se ve al instante y se guarda después: esperar al servidor antes de repintar hacía
+    // que Ctrl+Z pareciera no responder durante uno o dos segundos.
     updateUndoRedoBtns();
     renderCalendar();
-    if(openDate === item.key && $('dayOverlay').classList.contains('open')) openDayPanel(item.key);
+    if(dias.some(d => d.key === openDate) && $('dayOverlay').classList.contains('open')) openDayPanel(openDate);
     showToast('↶ Se deshizo: ' + que, { duracion: 4500 });
+    await Promise.all(dias.map(d => saveDayNow(d.key)));
   }
   async function redoLast(){
     const item = redoStack.pop();
     if(!item){ updateUndoRedoBtns(); showToast('No hay nada para rehacer'); return; }
-    const ahora = snapshotOf(item.key);
-    const que = queSeDeshace(item.key, ahora, item.next);
-    undoStack.push({key: item.key, prev: ahora});
+    const dias = item.dias || [{ key: item.key, next: item.next }];
+    const ahora = dias.map(d => ({ key: d.key, prev: snapshotOf(d.key) }));
+    const que = queSeDeshaceVarios(dias.map((d, i) => ({ key: d.key, antes: ahora[i].prev, despues: d.next })));
+    undoStack.push(item.dias ? { dias: ahora } : { key: item.key, prev: ahora[0].prev });
     if(undoStack.length > 15) undoStack.shift();
-    monthData[item.key] = item.next || {feed:[], stories:[]};
-    await saveDayNow(item.key);
+    dias.forEach(d => { monthData[d.key] = d.next || {feed:[], stories:[]}; });
     updateUndoRedoBtns();
     renderCalendar();
-    if(openDate === item.key && $('dayOverlay').classList.contains('open')) openDayPanel(item.key);
+    if(dias.some(d => d.key === openDate) && $('dayOverlay').classList.contains('open')) openDayPanel(openDate);
     showToast('↷ Se rehizo: ' + que, { duracion: 4500 });
+    await Promise.all(dias.map(d => saveDayNow(d.key)));
   }
   $('undoBtn').addEventListener('click', undoLast);
   $('redoBtn').addEventListener('click', redoLast);
   // Al pasar el mouse, el botón ya dice qué va a deshacer o rehacer.
   $('undoBtn').addEventListener('mouseenter', ()=>{
     const u = undoStack[undoStack.length - 1];
-    $('undoBtn').title = u ? `Deshacer: ${queSeDeshace(u.key, u.prev, monthData[u.key])} (Ctrl+Z)` : 'Deshacer último cambio (Ctrl+Z)';
+    const ds = u && (u.dias || [{ key: u.key, prev: u.prev }]);
+    $('undoBtn').title = u ? `Deshacer: ${queSeDeshaceVarios(ds.map(d => ({ key: d.key, antes: d.prev, despues: monthData[d.key] })))} (Ctrl+Z)` : 'Deshacer último cambio (Ctrl+Z)';
   });
   $('redoBtn').addEventListener('mouseenter', ()=>{
     const r = redoStack[redoStack.length - 1];
-    $('redoBtn').title = r ? `Rehacer: ${queSeDeshace(r.key, monthData[r.key], r.next)} (Ctrl+Alt+Z)` : 'Rehacer último cambio deshecho (Ctrl+Alt+Z)';
+    const ds = r && (r.dias || [{ key: r.key, next: r.next }]);
+    $('redoBtn').title = r ? `Rehacer: ${queSeDeshaceVarios(ds.map(d => ({ key: d.key, antes: monthData[d.key], despues: d.next })))} (Ctrl+Alt+Z)` : 'Rehacer último cambio deshecho (Ctrl+Alt+Z)';
   });
   // Ctrl+Z deshace; Ctrl+Alt+Z (y también Ctrl+Y o Ctrl+Shift+Z) rehace.
   // Escribiendo en un campo de texto, Ctrl+Z es el deshacer del texto de siempre: antes se
@@ -5338,18 +5399,21 @@
   async function duplicateWeek(startDay){
     const daysInMonth = new Date(viewYear, viewMonth+1, 0).getDate();
     if(!confirm('¿Duplicar esta semana en la semana siguiente? Se sobrescribe el contenido de esos días.')) return;
-    let count = 0;
+    const pares = [];
     for(let i=0;i<7;i++){
       const sourceDay = startDay+i, targetDay = startDay+7+i;
       if(sourceDay>daysInMonth || targetDay>daysInMonth) continue;
-      const sourceKey = dateKey(viewYear,viewMonth,sourceDay), targetKey = dateKey(viewYear,viewMonth,targetDay);
-      pushUndo(targetKey);
-      monthData[targetKey] = copiaSinProgramar(monthData[sourceKey] || {feed:[], stories:[]});
-      await saveDayNow(targetKey);
-      count++;
+      pares.push([dateKey(viewYear,viewMonth,sourceDay), dateKey(viewYear,viewMonth,targetDay)]);
     }
+    const count = pares.length;
+    // Un solo Ctrl+Z vuelve la semana entera, y se ve antes de que termine de guardarse.
+    if(count) pushUndoVarios(pares.map(p => p[1]));
+    pares.forEach(([sourceKey, targetKey]) => {
+      monthData[targetKey] = copiaSinProgramar(monthData[sourceKey] || {feed:[], stories:[]});
+    });
     renderCalendar();
     showToast(count ? `Semana duplicada (${count} día${count===1?'':'s'})` : 'No había días de la semana siguiente disponibles');
+    await Promise.all(pares.map(p => saveDayNow(p[1])));
   }
 
   // ---------- vista semanal ----------
@@ -5730,6 +5794,46 @@
       .forEach(el => el.classList.remove('drop-arriba', 'drop-abajo'));
   }
 
+  // Posteos que se movieron de día y se están guardando. Moverlos se ve al instante; lo que
+  // tarda es guardar los dos días en el servidor. Se lleva por id y no por elemento porque
+  // el calendario se repinta varias veces mientras tanto: cada chip nuevo del mismo posteo
+  // retoma la barra donde iba (--t0 es un retraso negativo = lo que ya pasó).
+  const guardandoPosteos = new Map(); // itemId → { t0, desde: null | escala del velo al terminar }
+  function pintarGuardando(el, itemId){
+    const g = guardandoPosteos.get(itemId);
+    el.classList.remove('guardando', 'guardado');
+    if(!g) return;
+    el.dataset.guardandoId = itemId;
+    if(g.desde !== null){ el.style.setProperty('--desde', g.desde); el.classList.add('guardado'); }
+    else { el.style.setProperty('--t0', (g.t0 - Date.now()) + 'ms'); el.classList.add('guardando'); }
+  }
+  function chipsGuardando(itemId){
+    return document.querySelectorAll('[data-guardando-id="' + CSS.escape(itemId) + '"]');
+  }
+  function empezarGuardando(itemId){
+    const g = { t0: Date.now(), desde: null };
+    guardandoPosteos.set(itemId, g);
+    return g;
+  }
+  function terminarGuardando(itemId, g){
+    if(guardandoPosteos.get(itemId) !== g) return; // se volvió a mover: manda el último
+    const els = chipsGuardando(itemId);
+    // La barra termina desde donde iba, no desde cero: se lee la escala que tiene el velo ahora.
+    let desde = null;
+    els.forEach(el => {
+      const m = getComputedStyle(el, '::before').transform;
+      const k = m && m.startsWith('matrix(') ? parseFloat(m.slice(7)) : NaN;
+      if(!isNaN(k)) desde = k;
+    });
+    g.desde = desde === null ? 0 : Math.max(0, Math.min(1, desde));
+    els.forEach(el => pintarGuardando(el, itemId));
+    setTimeout(()=>{
+      if(guardandoPosteos.get(itemId) !== g) return;
+      guardandoPosteos.delete(itemId);
+      chipsGuardando(itemId).forEach(el => { el.classList.remove('guardando', 'guardado'); delete el.dataset.guardandoId; });
+    }, 450);
+  }
+
   // Protocolo común a los chips del mes y a las filas de la vista semanal: los dos arrastran
   // lo mismo, así que arrancan igual y se limpian igual.
   function hacerArrastrable(el, key, listName, itemId){
@@ -5747,6 +5851,7 @@
       marcarFinDeArrastre();
       limpiarMarcasDeOrden();
     });
+    if(guardandoPosteos.has(itemId)) pintarGuardando(el, itemId);
   }
 
   // Convierte un posteo en destino para acomodar dentro del día. Solo se activa cuando lo
@@ -5983,7 +6088,7 @@
     // copia del día de antes de este cambio.
     await flushSave();
     const dias = [...new Set(cambios.map(p => p.key))];
-    dias.forEach(k => pushUndo(k));
+    pushUndoVarios(dias);
     let hechos = 0;
     cambios.forEach(p=>{
       // Se busca por id en lo que hay ahora: si mientras tanto se juntaron cambios de otra
@@ -5992,9 +6097,9 @@
       if(it && it.time === p.desde){ it.time = p.hasta; hechos++; }
     });
     dias.forEach(k => { if(monthData[k] && monthData[k].feed) monthData[k].feed.sort(compareByTime); });
-    for(const k of dias) await saveDayNow(k);
     renderCalendar();
     if(openDate && dias.includes(openDate) && $('dayOverlay').classList.contains('open')) renderDayPanelItems(openDate);
+    await Promise.all(dias.map(k => saveDayNow(k)));
     return hechos;
   }
   async function reasignarTodos(){
@@ -6010,9 +6115,8 @@
       : '';
     if(!confirm('Se cambia el horario de estos posteos, en el mismo día:\n\n' + textoDelPlan(cambios) + extra + '\n\n¿Aplicar?')) return;
     const hechos = await aplicarReasignacion(cambios);
-    const dias = new Set(cambios.map(p => p.key)).size;
     showToast(`Listo: ${hechos} posteo${hechos === 1 ? '' : 's'} con horario nuevo.` +
-      (dias > 1 ? ` Para volver atrás, ↶ Deshacer (${dias} veces, una por día).` : ' Para volver atrás, ↶ Deshacer.'));
+      ' Para volver atrás, Ctrl+Z.');
   }
 
   // Cada click en la pastilla de choques abre el siguiente, así se recorren todos.
@@ -6285,8 +6389,7 @@
     const sourceList = monthData[sourceKey][listName];
     const idx = sourceList.findIndex(it => it.id === itemId);
     if(idx === -1) return;
-    pushUndo(sourceKey);
-    pushUndo(targetKey);
+    pushUndoVarios([sourceKey, targetKey]);
     const [item] = sourceList.splice(idx, 1);
     // El orden manual pertenece al día del que viene. En su nuevo día el posteo entra por
     // horario —y si el destino está acomodado a mano, entra al final, listo para moverlo—;
@@ -6294,13 +6397,18 @@
     item.orden = null;
     monthData[targetKey][listName].push(item);
     monthData[targetKey][listName].sort(compareByTime);
-    await saveDayNow(sourceKey);
-    await saveDayNow(targetKey);
+    // Primero se ve y después se guarda. Antes se esperaba a guardar los dos días, uno
+    // después del otro, y recién ahí el posteo cambiaba de lugar: segundos con el chip
+    // quieto en el día viejo. Mientras se guarda, el chip queda velado con una barra.
+    const guardado = empezarGuardando(itemId);
     renderCalendar();
     if(openDate === sourceKey || openDate === targetKey) renderDayPanelItems(openDate);
     const [,, targetDay] = targetKey.split('-');
     const movido = `Movido al ${parseInt(targetDay,10)} de ${MESES[viewMonth]}`;
     if(listName !== 'feed' || !avisarSiChoca(targetKey, item, movido)) showToast(movido);
+    // Son dos claves distintas, así que pueden ir a la vez (cada día tiene su propia cola).
+    await Promise.all([saveDayNow(sourceKey), saveDayNow(targetKey)]);
+    terminarGuardando(itemId, guardado);
   }
 
   function escapeHtml(s){
@@ -13775,9 +13883,11 @@
 
     $('confirmClearBtn').disabled = true;
     $('cancelConfirmClearBtn').disabled = true;
+    // Un solo Ctrl+Z devuelve todos los días vaciados (antes era uno por día, y con más de 15
+    // los primeros ya no se podían recuperar).
+    pushUndoVarios(targetDays.map(d => dateKey(viewYear, viewMonth, d)));
     for(let i=0;i<targetDays.length;i++){
       const key = dateKey(viewYear, viewMonth, targetDays[i]);
-      pushUndo(key);
       const delDia = monthData[key] || {feed:[], stories:[]};
       await mandarAPapelera(key, 'feed', delDia.feed);
       await mandarAPapelera(key, 'stories', delDia.stories);
