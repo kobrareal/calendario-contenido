@@ -8622,6 +8622,10 @@
   // Instagram de todos modos baja los reels a pocos Mbps: a 6–10 Mbps la diferencia no se ve.
   // El bitrate sale de la duración: lo que entra en el tope, menos el audio (que se copia tal
   // cual). Si el resultado igual se pasa, se vuelve a intentar un poco más abajo.
+  // Va con bitrate CONSTANTE: en modo variable el codificador de Chrome toma el número como un
+  // techo y, en un video tranquilo (alguien hablando a cámara), entrega mucho menos. El 18/12
+  // un reel de 71 MB al que se le pidieron 14,6 Mbps salió con 2,7 y se vio mal en Instagram.
+  // Si el navegador no acepta el modo constante, se usa el variable.
   async function comprimirVideo(file, objetivo, alProgreso){
     const mb = await import('/vendor/mediabunny.js');
     const MAX_LADO = 1920;        // más que 1080×1920 Instagram no lo usa
@@ -8645,15 +8649,20 @@
         throw new Error('El video dura ' + Math.round(duracion) + ' s y no entra en ' + Math.round(objetivo / 1048576) +
           ' MB sin perder calidad. Usá "Pegar link" con el link público del video (por ejemplo, el de Tutdrive).');
       }
-      const opciones = { codec:'avc', forceTranscode:true,
-        quality: mb.Quality ? new mb.Quality({ bitrate: videoBps }) : undefined };
-      if(!opciones.quality){ delete opciones.quality; opciones.bitrate = videoBps; }
       const ancho = pista.displayWidth, alto = pista.displayHeight;
-      if(Math.max(ancho, alto) > MAX_LADO){
-        if(ancho >= alto) opciones.width = MAX_LADO; else opciones.height = MAX_LADO;
-      }
-      const output = new mb.Output({ format: new mb.Mp4OutputFormat({ fastStart:'in-memory' }), target: new mb.BufferTarget() });
-      const conv = await mb.Conversion.init({ input, output, video: opciones });
+      const prepararConversion = async (modo)=>{
+        const opciones = { codec:'avc', forceTranscode:true,
+          quality: mb.Quality ? new mb.Quality({ bitrate: videoBps, bitrateMode: modo }) : undefined };
+        if(!opciones.quality){ delete opciones.quality; opciones.bitrate = videoBps; opciones.bitrateMode = modo; }
+        if(Math.max(ancho, alto) > MAX_LADO){
+          if(ancho >= alto) opciones.width = MAX_LADO; else opciones.height = MAX_LADO;
+        }
+        const output = new mb.Output({ format: new mb.Mp4OutputFormat({ fastStart:'in-memory' }), target: new mb.BufferTarget() });
+        const conv = await mb.Conversion.init({ input, output, video: opciones });
+        return { conv, output };
+      };
+      let { conv, output } = await prepararConversion('constant');
+      if(!conv.isValid) ({ conv, output } = await prepararConversion('variable'));
       if(!conv.isValid) throw new Error('Este navegador no puede comprimir el video. Probá con Chrome actualizado o usá "Pegar link".');
       if(alProgreso) conv.onProgress = p => alProgreso(Math.min(1, p), 'comprimiendo');
       await conv.execute();
