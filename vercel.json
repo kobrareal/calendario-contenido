@@ -6,6 +6,10 @@
   },
   "rewrites": [
     {
+      "source": "/medios/:ruta(.+)",
+      "destination": "/api/medios?ruta=:ruta"
+    },
+    {
       "source": "/api/oauth-callback",
       "destination": "/api/metricas"
     },

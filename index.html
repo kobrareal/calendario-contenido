@@ -8753,7 +8753,8 @@
   // Recomprime un video para que pese menos que "objetivo" (bytes), con el codificador de video
   // del propio Chrome (WebCodecs, vía Mediabunny en vendor/, que se carga solo cuando hace falta).
   // No pasa por ningún servidor y en una compu normal tarda menos que lo que dura el video.
-  // Instagram de todos modos baja los reels a pocos Mbps: a 6–10 Mbps la diferencia no se ve.
+  // Desde el 24/12 casi no se usa: un video de más de 50 MB ya no se comprime, se sube original
+  // en partes (lib/partes.js). Queda para los de más de 300 MB, que es el tope de Instagram.
   // El bitrate sale de la duración: lo que entra en el tope, menos el audio (que se copia tal
   // cual). Si el resultado igual se pasa, se vuelve a intentar un poco más abajo.
   // Va con bitrate CONSTANTE: en modo variable el codificador de Chrome toma el número como un
@@ -8763,7 +8764,7 @@
   async function comprimirVideo(file, objetivo, alProgreso){
     const mb = await import('/vendor/mediabunny.js');
     const MAX_LADO = 1920;        // más que 1080×1920 Instagram no lo usa
-    const MAX_BPS = 16e6;         // por encima de esto no se gana nada visible
+    const MAX_BPS = 25e6;         // el máximo que acepta Instagram en un reel
     const MIN_BPS = 1.5e6;        // por debajo, en 1080p se empieza a notar
     let factor = 0.92;
     for(let intento = 0; intento < 3; intento++){
@@ -8831,7 +8832,7 @@
       const res = await fetch('/api/medios', {
         method:'POST',
         headers:{'Content-Type':'application/json'},
-        body: JSON.stringify({ token: TOKEN, accion:'firmar', tipo: tipoMime, tamano: blob.size, cliente: CLIENT_ID, almacen }),
+        body: JSON.stringify({ token: TOKEN, accion:'firmar', tipo: tipoMime, tamano: blob.size, cliente: CLIENT_ID, almacen, partes: true }),
         cache:'no-store'
       });
       let j = null;
@@ -8887,23 +8888,42 @@
 
     // XMLHttpRequest y no fetch: fetch no informa el avance de una subida, y con un video
     // de 40 MB una barra quieta parece colgada.
-    const subirPut = (destino)=> new Promise((resolve, reject)=>{
+    const ponerArchivo = (destino, cuerpo, mime, alAvanzar)=> new Promise((resolve, reject)=>{
       const xhr = new XMLHttpRequest();
-      xhr.open('PUT', destino.subida);
-      xhr.setRequestHeader('Content-Type', tipoMime);
-      xhr.upload.onprogress = e => { if(e.lengthComputable && alProgreso) alProgreso(e.loaded / e.total); };
+      xhr.open('PUT', destino);
+      xhr.setRequestHeader('Content-Type', mime);
+      xhr.upload.onprogress = e => { if(e.lengthComputable) alAvanzar(e.loaded); };
       xhr.onload = ()=> (xhr.status >= 200 && xhr.status < 300) ? resolve()
+        // La parte ya había quedado arriba en un intento anterior que no llegó a contestar.
+        : /duplicate|already exists/i.test(xhr.responseText || '') ? resolve()
         : reject(new Error('La subida falló (' + xhr.status + ')'));
       xhr.onerror = ()=> reject(new Error('Se cortó la conexión durante la subida'));
-      xhr.send(blob);
+      xhr.send(cuerpo);
     });
+    const subirPut = async (destino)=>{
+      const avance = n => { if(alProgreso) alProgreso(Math.min(1, n / blob.size)); };
+      if(destino.modo !== 'partes') return ponerArchivo(destino.subida, blob, tipoMime, avance);
+      // El original, cortado en partes que entran en el almacén. Si una se corta, se reintenta
+      // esa sola. El servidor las entrega unidas: el archivo que recibe Instagram es idéntico.
+      for(let i = 0; i < destino.subidas.length; i++){
+        const desde = i * destino.tamanoParte;
+        const parte = blob.slice(desde, desde + destino.tamanoParte);
+        for(let intento = 1; ; intento++){
+          try{ await ponerArchivo(destino.subidas[i], parte, 'application/octet-stream', n => avance(desde + n)); break; }
+          catch(e){
+            if(intento >= 3) throw e;
+            await new Promise(r => setTimeout(r, 1500 * intento));
+          }
+        }
+      }
+    };
     try{
       await subirPut(json);
       // Mismo control que con Blob: un link que no abre acá no le sirve a Instagram.
       if(json.modo === 'r2' && !(await abreRecienSubido(json.url))) throw new Error('el link de R2 no abre');
     }catch(e){
       // R2 mal configurado (CORS, permiso vencido, acceso público apagado): se prueba una vez
-      // con el respaldo, que acepta hasta 50 MB (un video más pesado se recomprime).
+      // con el respaldo (un video de más de 50 MB va en partes).
       if(json.modo !== 'r2') throw e;
       if(alProgreso) alProgreso(0);
       json = await firmarOComprimir('respaldo');

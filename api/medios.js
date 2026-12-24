@@ -7,7 +7,8 @@
 //   2. Vercel Blob (BLOB_READ_WRITE_TOKEN, lo carga Vercel al conectar el almacén): 1 GB
 //      gratis y sin tope práctico por archivo. Como el espacio es poco, api/publicar.js borra
 //      los archivos apenas Instagram los publica.
-//   3. Supabase Storage, la misma cuenta que guarda los datos: 50 MB por archivo y 1 GB.
+//   3. Supabase Storage, la misma cuenta que guarda los datos: 50 MB por archivo y 1 GB. Un
+//      video más pesado se guarda en partes y se entrega unido (lib/partes.js), sin tocarlo.
 //
 // El archivo NO pasa por esta función: Vercel corta los cuerpos de más de 4,5 MB y un reel
 // pesa bastante más. Acá solo se firma un permiso de subida para una ruta puntual, y el
@@ -19,6 +20,7 @@
 const { SUPABASE_URL, SERVICE_KEY, cabeceras, resolverToken, codigoAlAzar } = require('../lib/acceso');
 const { r2Configurado, permisoDeSubida } = require('../lib/r2');
 const { handleUpload } = require('@vercel/blob/client');
+const { PARTE, partesDe, entregar } = require('../lib/partes');
 
 const blobConfigurado = () => !!process.env.BLOB_READ_WRITE_TOKEN;
 
@@ -33,6 +35,7 @@ const usaBlob = (almacen) => !almacen && !r2Configurado() && blobConfigurado();
 // que acepta para un reel. Con Supabase manda su plan gratis.
 const MB = 1024 * 1024;
 const MAXIMO = (almacen) => (usaR2(almacen) || usaBlob(almacen) ? 300 : 50) * MB;
+const MAXIMO_INSTAGRAM = 300 * MB;
 
 // La forma exacta de una ruta que arma "firmar". Se vuelve a comprobar cuando Blob pide el
 // permiso de subida, porque ahí la ruta llega desde el navegador.
@@ -69,6 +72,12 @@ async function asegurarBucket() {
 }
 
 module.exports = async (req, res) => {
+  // Entrega de un video guardado en partes: /medios/<ruta> llega acá (vercel.json). Es público,
+  // igual que el bucket, porque lo tiene que poder bajar Instagram.
+  if ((req.method === 'GET' || req.method === 'HEAD') && req.query && req.query.ruta) {
+    if (!SUPABASE_URL) return res.status(500).end();
+    return entregar(req, res, String(req.query.ruta));
+  }
   if (req.method !== 'POST') {
     res.setHeader('Allow', 'POST');
     return res.status(405).json({ error: 'Usá POST.' });
@@ -122,17 +131,22 @@ module.exports = async (req, res) => {
       // "almacen: supabase" lo pide el navegador cuando Vercel Blob rechaza la subida (store
       // suspendido por límite del plan): se usa el respaldo hasta que vuelva.
       const almacen = cuerpo.almacen === 'supabase' || cuerpo.almacen === 'respaldo' ? cuerpo.almacen : '';
-      if (tamano > MAXIMO(almacen)) {
+      // Un video que no entra en Supabase va en partes, sin recomprimirlo. Solo si el navegador
+      // avisa que sabe hacerlo: una pestaña abierta con el código anterior sigue como antes.
+      const enPartes = !!cuerpo.partes && ext !== 'jpg' && !usaR2(almacen) && !usaBlob(almacen) &&
+        Number.isInteger(tamano) && tamano > MAXIMO(almacen);
+      const maximo = enPartes ? MAXIMO_INSTAGRAM : MAXIMO(almacen);
+      if (tamano > maximo) {
         return res.status(413).json({
-          maximo: MAXIMO(almacen),
-          error: `El archivo pesa ${Math.round(tamano / MB)} MB y el máximo es ${MAXIMO(almacen) / MB} MB. Exportalo más liviano` +
+          maximo,
+          error: `El archivo pesa ${Math.round(tamano / MB)} MB y el máximo es ${maximo / MB} MB. Exportalo más liviano` +
             // Con el respaldo el tope es 50 MB y un reel largo no entra: queda pegar su link.
             (!usaR2(almacen) && !usaBlob(almacen) ? ', o usá "Pegar link" con el link público del video (por ejemplo, el de Tutdrive).' : '.')
         });
       }
 
       const mes = new Date().toISOString().slice(0, 7);
-      const ruta = `${carpetaDe(sesion, cuerpo.cliente)}/${mes}/${codigoAlAzar(16)}.${ext}`;
+      const ruta = `${carpetaDe(sesion, cuerpo.cliente)}/${mes}/${codigoAlAzar(16)}${enPartes ? '-' + tamano : ''}.${ext}`;
 
       if (usaR2(almacen)) return res.status(200).json(Object.assign({ modo: 'r2', ruta }, permisoDeSubida(ruta)));
       // Con Blob la subida la hace la librería del navegador, que vuelve a pedir permiso acá
@@ -140,14 +154,26 @@ module.exports = async (req, res) => {
       if (usaBlob(almacen)) return res.status(200).json({ modo: 'blob', ruta });
 
       await asegurarBucket();
-      const r = await fetch(`${STORAGE()}/object/upload/sign/${BUCKET}/${ruta}`, {
-        method: 'POST', headers: cabeceras(), body: '{}'
-      });
-      const j = await r.json().catch(() => null);
-      if (!r.ok || !j || !j.url) throw new Error((j && (j.message || j.error)) || 'http ' + r.status);
+      const permiso = async (destino) => {
+        const r = await fetch(`${STORAGE()}/object/upload/sign/${BUCKET}/${destino}`, {
+          method: 'POST', headers: cabeceras(), body: '{}'
+        });
+        const j = await r.json().catch(() => null);
+        if (!r.ok || !j || !j.url) throw new Error((j && (j.message || j.error)) || 'http ' + r.status);
+        return STORAGE() + j.url;
+      };
+
+      if (enPartes) {
+        const proto = String(req.headers['x-forwarded-proto'] || 'https').split(',')[0];
+        return res.status(200).json({
+          modo: 'partes', tamanoParte: PARTE, ruta,
+          subidas: await Promise.all(partesDe(ruta).map(p => permiso(p.ruta))),
+          url: `${proto}://${req.headers.host}/medios/${ruta}`
+        });
+      }
 
       return res.status(200).json({
-        subida: STORAGE() + j.url,
+        subida: await permiso(ruta),
         url: `${STORAGE()}/object/public/${BUCKET}/${ruta}`,
         ruta
       });
