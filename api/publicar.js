@@ -80,7 +80,7 @@ function problema(item, esStory) {
   const kind = ['carrusel', 'imagen'].includes(item.kind) ? item.kind : 'reel';
   if (kind === 'reel' && (media.length !== 1 || videos !== 1)) return 'Un reel lleva exactamente un video.';
   if (kind === 'imagen' && (media.length !== 1 || videos !== 0)) return 'Un post lleva exactamente una imagen.';
-  if (kind === 'carrusel' && (media.length < 2 || media.length > 10)) return 'Un carrusel lleva entre 2 y 10 archivos.';
+  if (kind === 'carrusel' && (media.length < 2 || media.length > 20)) return 'Un carrusel lleva entre 2 y 20 archivos.';
   if ((item.colaboradores || []).length > 3) return 'Instagram admite hasta 3 colaboradores.';
   return '';
 }

@@ -4163,7 +4163,7 @@
 
   // ---------- tipos de posteo del feed ----------
   // La imagen sola se sumó con la publicación automática. Antes una foto suelta se cargaba
-  // como carrusel, pero Instagram pide entre 2 y 10 archivos para publicar un carrusel, así
+  // como carrusel, pero Instagram pide entre 2 y 20 archivos para publicar un carrusel, así
   // que el programador necesita saber de entrada cuál de los dos es.
   // Lo que no se reconoce cae en reel, igual que hacía el código antes de que hubiera tres.
   const KINDS_FEED = { reel:'Reel', carrusel:'Carrusel', imagen:'Post' };
@@ -8637,8 +8637,8 @@
       }else if(kind === 'imagen'){
         if(imagenes !== 1 || videos) faltan.push(media.length ? 'dejar una sola imagen' : 'la imagen');
       }else{
-        if(media.length < 2) faltan.push('al menos 2 archivos (un carrusel lleva entre 2 y 10)');
-        if(media.length > 10) faltan.push('sacar archivos: un carrusel lleva hasta 10');
+        if(media.length < 2) faltan.push('al menos 2 archivos (un carrusel lleva entre 2 y 20)');
+        if(media.length > 20) faltan.push('sacar archivos: un carrusel lleva hasta 20');
       }
       // Instagram rechaza imágenes de feed más altas que 4:5 o más anchas que 1.91:1.
       const fuera = media.filter(fueraDelFeed);
