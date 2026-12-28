@@ -2939,6 +2939,8 @@
   .pub-box .btn.small{padding:4px 9px;white-space:nowrap;}
   .pub-botones{flex:1 1 190px;flex-wrap:wrap;gap:6px;}
   .pub-media.varias ~ .pub-botones{flex-basis:100%;}
+  .pub-media[style*="none"] ~ .pub-botones{flex:0 1 auto;} /* sin archivos: "Subir portada" queda al lado */
+  .item-body .pub-box + .field-row{margin:7px 0 0;}
   .pub-extras{flex-direction:row;flex-wrap:wrap;align-items:center;gap:6px 14px;}
   .pub-prueba.abierta{flex:1 0 100%;}
   .pub-fila-colab{flex:1 1 170px;}
@@ -9277,7 +9279,6 @@
         const portadaInput = document.createElement('input');
         portadaInput.type = 'file'; portadaInput.accept = 'image/*'; portadaInput.style.display = 'none';
         portadaFila.append(etiqueta, portadaVista, portadaBtn, portadaQuitar, portadaInput);
-        cuerpoPub.appendChild(portadaFila);
 
         portadaBtn.addEventListener('click', ()=> portadaInput.click());
         // Sube una imagen como portada del reel. La usan el botón "Subir portada" y el
@@ -9489,6 +9490,8 @@
     filaBotones.appendChild(entrada);
     filaBotones.appendChild(progreso);
     cuerpoPub.appendChild(filaBotones);
+    // La portada va después de "Subir archivos": primero el video, después su portada.
+    if(portadaFila) cuerpoPub.appendChild(portadaFila);
 
     const idRegistro = key + '|' + item.id; // el mismo que arma api/publicar.js
 
@@ -10170,8 +10173,9 @@
     // Todo en un renglón y con la etiqueta al costado, como Título y Ángulos. La ✕ aparece
     // solo cuando hay miniatura (lo resuelve el CSS).
     thumbRow.append(img, uploadBtn, pasteBtn, urlInput, clearBtn, fileInput);
-    cuerpo.appendChild(filaCampo('Miniatura', thumbRow));
     cuerpo.appendChild(buildBloquePublicacion(key, item, false));
+    // La miniatura del calendario va abajo, justo arriba de las notas.
+    cuerpo.appendChild(filaCampo('Miniatura', thumbRow));
     // El estado ya no va acá: comparte el renglón de arriba con "No mostrar en el feed".
     cuerpo.appendChild(buildClientNoteBox(key, item));
     if(CLICKUP_ACTIVO) cuerpo.appendChild(buildClickupRow(key, item, false));
